@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <link rel="icon" type="image/png" href="/logo.png" />
+  <link rel="apple-touch-icon" href="/logo.png" />
+  <link rel="manifest" href="/manifest.json" />
+  <meta name="theme-color" content="#ff6b00" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="LMS Adeeb Technology Hub - Learning Management System" />
+  <title>LMS Adeeb Technology Hub</title>
+  <!-- Preload LCP images -->
+  <link rel="preload" as="image" href="/logo.png" fetchpriority="high" />
+  <link rel="preload" as="image" href="/courslogo.png" fetchpriority="high" />
+  <!-- Preconnect to backend API for faster requests -->
+  <link rel="preconnect" href="https://darksalmon-grasshopper-335002.hostingersite.com" crossorigin />
+  <link rel="dns-prefetch" href="https://darksalmon-grasshopper-335002.hostingersite.com" />
+  <!-- DNS prefetch for CDN -->
+  <link rel="dns-prefetch" href="https://cdnjs.cloudflare.com" />
+  <!-- Font Awesome (non-blocking load) -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" media="print" onload="this.media='all'" />
+  <noscript><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" /></noscript>
+</head>
+
+<body>
+
+  <div id="root"></div>
+  <script type="module" src="/src/main.jsx"></script>
+</body>
+
+</html>
