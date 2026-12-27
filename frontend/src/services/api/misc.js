@@ -35,8 +35,6 @@ import {
 // Shared helpers
 // ---------------------------------------------------------------------------
 
-const UPLOAD_BUCKET = 'lms-uploads';
-
 function requireRole(user, ...roles) {
     if (!roles.includes(user.role)) {
         throw fail(`Role '${user.role}' is not authorized to access this resource`, 403);
@@ -362,8 +360,8 @@ export const emailAPI = {
 // lmsUpdateAPI — backend/routes/lmsUpdate.js
 // ---------------------------------------------------------------------------
 
-const LOADING_GIFS_PREFIX = 'loading-gifs';
 const ACTIVE_GIF_KEY = 'loading_gif';
+const GIF_LIBRARY_KEY = 'loading_gif_library';
 const SOCIAL_LINKS_KEY = 'social_link_groups';
 const CURSOR_KEY = 'custom_cursor';
 const CURSORS_LIST_KEY = 'custom_cursors_list';
@@ -426,31 +424,37 @@ const sanitizeGifStem = (originalName) => {
     return stem || 'loading';
 };
 
-const getPublicGifFile = (name) => {
-    const safeName = getBasename(name);
-    const path = `${LOADING_GIFS_PREFIX}/${safeName}`;
-    const { data: pub } = supabase.storage.from(UPLOAD_BUCKET).getPublicUrl(path);
-    return {
-        name: safeName,
-        url: pub.publicUrl,
-    };
-};
+const readFileAsDataUrl = (file) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(fail('File read nahi ho saki.', 400));
+    reader.readAsDataURL(file);
+});
 
-async function listStoredGifObjects() {
-    const { data, error } = await supabase.storage
-        .from(UPLOAD_BUCKET)
-        .list(LOADING_GIFS_PREFIX, {
-            limit: 500,
-            sortBy: { column: 'updated_at', order: 'desc' },
-        });
-    if (error) {
-        throw fail(error.message || 'Failed to list loading GIFs', error.status || 400, { code: error.code });
-    }
-    return (data || []).filter((entry) => {
-        if (!entry?.name || entry.name === '.emptyFolderPlaceholder') return false;
-        return ALLOWED_GIF_EXT.has(getExt(entry.name));
-    });
+async function readGifLibrary() {
+    const setting = await getSetting(GIF_LIBRARY_KEY);
+    const value = setting?.value;
+    if (!Array.isArray(value)) return [];
+    return value.filter((entry) => (
+        entry
+        && typeof entry.name === 'string'
+        && typeof entry.dataUrl === 'string'
+        && entry.dataUrl.startsWith('data:image/')
+        && ALLOWED_GIF_EXT.has(getExt(entry.name))
+    ));
 }
+
+async function writeGifLibrary(entries) {
+    await upsertSetting(GIF_LIBRARY_KEY, entries, currentUserId());
+}
+
+const toGifFile = (entry, activeName) => ({
+    name: entry.name,
+    url: entry.dataUrl,
+    size: Number(entry.size || 0),
+    modifiedAt: entry.modifiedAt || null,
+    isActive: entry.name === activeName,
+});
 
 function uniqueGifFilename(originalName, existingNames) {
     const ext = getExt(originalName);
@@ -475,16 +479,11 @@ export const lmsUpdateAPI = {
 
         const [setting, entries] = await Promise.all([
             getSetting(ACTIVE_GIF_KEY),
-            listStoredGifObjects(),
+            readGifLibrary(),
         ]);
         const activeName = typeof setting?.value === 'string' ? setting.value : null;
 
-        const files = entries.map((entry) => ({
-            ...getPublicGifFile(entry.name),
-            size: Number(entry.metadata?.size || 0),
-            modifiedAt: entry.updated_at || entry.created_at || null,
-            isActive: entry.name === activeName,
-        }));
+        const files = entries.map((entry) => toGifFile(entry, activeName));
         files.sort((a, b) => new Date(b.modifiedAt || 0) - new Date(a.modifiedAt || 0));
 
         return ok({ success: true, data: files, active: activeName });
@@ -513,17 +512,44 @@ export const lmsUpdateAPI = {
             throw fail('File too large (max 20MB).', 400);
         }
 
-        const existingEntries = await listStoredGifObjects();
+        const existingEntries = await readGifLibrary();
         const existingNames = new Set(existingEntries.map((e) => e.name));
         const filename = uniqueGifFilename(file.name, existingNames);
+        let dataUrl = await readFileAsDataUrl(file);
+        const mimeByExt = {
+            '.gif': 'image/gif',
+            '.png': 'image/png',
+            '.webp': 'image/webp',
+            '.svg': 'image/svg+xml',
+            '.apng': 'image/apng',
+            '.jpg': 'image/jpeg',
+            '.jpeg': 'image/jpeg',
+        };
+        if (!dataUrl.startsWith('data:image/')) {
+            const comma = dataUrl.indexOf(',');
+            const mime = mimeByExt[ext];
+            if (!mime || comma < 0) {
+                throw fail('Sirf GIF ya image file upload ho sakti hai.', 400);
+            }
+            dataUrl = `data:${mime};base64,${dataUrl.slice(comma + 1)}`;
+        }
 
-        const { data: uploaded } = await uploadFile(`${LOADING_GIFS_PREFIX}/${filename}`, file);
+        const next = [
+            {
+                name: filename,
+                dataUrl,
+                size: Number(file.size || 0),
+                modifiedAt: nowISO(),
+            },
+            ...existingEntries,
+        ];
+        await writeGifLibrary(next);
         if (typeof onUploadProgress === 'function') {
             const total = Number(file.size || 1);
             onUploadProgress({ loaded: total, total });
         }
 
-        return ok({ success: true, data: { name: filename, url: uploaded.url } }, 201);
+        return ok({ success: true, data: { name: filename, url: dataUrl } }, 201);
     },
 
     /**
@@ -539,12 +565,12 @@ export const lmsUpdateAPI = {
             throw fail('Invalid file name.', 400);
         }
 
-        const existingEntries = await listStoredGifObjects();
+        const existingEntries = await readGifLibrary();
         if (!existingEntries.some((entry) => entry.name === safeName)) {
             throw fail('File not found.', 404);
         }
 
-        await deleteFile(`${LOADING_GIFS_PREFIX}/${safeName}`);
+        await writeGifLibrary(existingEntries.filter((entry) => entry.name !== safeName));
 
         const setting = await getSetting(ACTIVE_GIF_KEY);
         if (setting?.value === safeName) {
@@ -567,13 +593,14 @@ export const lmsUpdateAPI = {
             throw fail('File not found.', 400);
         }
 
-        const existingEntries = await listStoredGifObjects();
-        if (!existingEntries.some((entry) => entry.name === safeName)) {
+        const existingEntries = await readGifLibrary();
+        const selected = existingEntries.find((entry) => entry.name === safeName);
+        if (!selected) {
             throw fail('File not found.', 400);
         }
 
         await upsertSetting(ACTIVE_GIF_KEY, safeName, currentUserId());
-        return ok({ success: true, data: getPublicGifFile(safeName) });
+        return ok({ success: true, data: { name: safeName, url: selected.dataUrl } });
     },
 
     /**
@@ -584,9 +611,10 @@ export const lmsUpdateAPI = {
         const setting = await getSetting(ACTIVE_GIF_KEY);
         const name = typeof setting?.value === 'string' ? getBasename(setting.value) : '';
         if (name && ALLOWED_GIF_EXT.has(getExt(name))) {
-            const entries = await listStoredGifObjects();
-            if (entries.some((entry) => entry.name === name)) {
-                return ok({ success: true, data: getPublicGifFile(name) });
+            const entries = await readGifLibrary();
+            const selected = entries.find((entry) => entry.name === name);
+            if (selected) {
+                return ok({ success: true, data: { name, url: selected.dataUrl } });
             }
         }
         return ok({ success: true, data: null });

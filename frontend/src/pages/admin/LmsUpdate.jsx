@@ -326,7 +326,7 @@ const LmsUpdate = () => {
         <div className="space-y-4 sm:space-y-6">
             <PageHeader
                 title="LMS Update"
-                subtitle="Loading GIF library — frontend/public/loading gif folder ke animations yahan manage karein."
+                subtitle="Loading GIF library — yahan se animation upload karke sab users ki loading screen par set karein."
                 icon={RefreshCw}
             />
 
@@ -370,6 +370,9 @@ const LmsUpdate = () => {
                             <p className="text-[10px] sm:text-[11px] font-bold text-gray-400">
                                 GIF, PNG, WEBP, SVG, APNG, JPG • Max 20 MB per file
                             </p>
+                            {uploading && (
+                                <p className="text-[11px] font-black text-primary">Upload ho rahi hai...</p>
+                            )}
                         </div>
 
                         {files.length > 0 && (
@@ -448,8 +451,7 @@ const LmsUpdate = () => {
 
                         <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] font-bold text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
                             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                            Files seedhe <span className="font-black">backend/public/loading gif</span> folder me save hoti hain aur
-                            <span className="font-black"> /api/lms-update/files/</span> URL se serve hoti hain.
+                            Upload ke baad card par click karein. Jo GIF <span className="font-black">Active</span> ho, wahi sab users ki loading screen par dikhti hai.
                         </div>
                     </div>
                 )}
