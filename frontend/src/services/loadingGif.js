@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import api from './api';
+import { lmsUpdateAPI } from './api';
 
 const STORAGE_KEY = 'activeLoadingGif';
 let cachedUrl = '';
@@ -35,7 +35,7 @@ export const useLoadingGifUrl = () => {
 
 export const refreshLoadingGifUrl = () => {
     if (inflight) return inflight;
-    inflight = api.get('/lms-update/active')
+    inflight = lmsUpdateAPI.getActiveGif()
         .then((res) => {
             const data = res.data?.data;
             cachedUrl = (data && data.url) || '';

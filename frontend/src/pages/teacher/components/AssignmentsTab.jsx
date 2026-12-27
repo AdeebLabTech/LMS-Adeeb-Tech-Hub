@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { FileText, Plus, Calendar, MoreHorizontal, Users, RefreshCw, CheckCircle, Clock, X, Upload, Edit2, Search, Trash2, Eye, UserCheck } from 'lucide-react';
-import api, { assignmentAPI, internProjectAPI } from '../../../services/api';
+import { assignmentAPI, internProjectAPI } from '../../../services/api';
 import Modal from '../../../components/ui/Modal';
 import Badge from '../../../components/ui/Badge';
 import Loader, { ButtonLoader } from '../../../components/ui/Loader';

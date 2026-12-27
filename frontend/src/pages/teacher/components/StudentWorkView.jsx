@@ -6,7 +6,6 @@ import {
     BookOpen, Tag, Calendar, AlertCircle
 } from 'lucide-react';
 import { assignmentAPI, enrollmentAPI, attendanceAPI, dailyTaskAPI } from '../../../services/api';
-import api from '../../../services/api';
 import Badge from '../../../components/ui/Badge';
 import Loader from '../../../components/ui/Loader';
 import { formatDate, formatDateTime } from '../../../utils/dateFormatter';

@@ -25,7 +25,7 @@ if (!URL_BASE || !SECRET) {
 }
 
 const backupDir = process.argv[2] || (() => {
-    const dir = path.join(root, 'backend', 'backups');
+    const dir = path.join(root, 'backups');
     const dirs = fs.readdirSync(dir).filter(d => d.startsWith('mongo-')).sort();
     if (!dirs.length) throw new Error('No mongo-* backup found in backend/backups');
     return path.join(dir, dirs[dirs.length - 1]);

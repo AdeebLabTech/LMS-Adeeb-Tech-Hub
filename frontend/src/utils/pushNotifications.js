@@ -1,4 +1,4 @@
-import api from '../services/api';
+import { userNotificationAPI } from '../services/api';
 
 const VAPID_PUBLIC_KEY = import.meta.env.VITE_VAPID_PUBLIC_KEY;
 
@@ -52,7 +52,7 @@ export const subscribeToPushNotifications = async () => {
         const existingSubscription = await registration.pushManager.getSubscription();
         if (existingSubscription) {
             // Send existing subscription to backend just in case it's not saved
-            await api.post('/user-notifications/subscribe', existingSubscription);
+            await userNotificationAPI.subscribe(existingSubscription);
             return true;
         }
 
@@ -63,7 +63,7 @@ export const subscribeToPushNotifications = async () => {
         });
 
         // Send subscription to backend
-        await api.post('/user-notifications/subscribe', subscription);
+        await userNotificationAPI.subscribe(subscription);
         console.log('Successfully subscribed to push notifications');
 
         return true;

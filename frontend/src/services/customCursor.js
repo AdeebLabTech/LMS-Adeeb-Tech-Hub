@@ -1,4 +1,4 @@
-import api from './api';
+import { lmsUpdateAPI } from './api';
 
 const STORAGE_KEY = 'customCursor';
 const LINK_ID = 'custom-cursor-css';
@@ -39,7 +39,7 @@ export const applyCustomCursor = (cursor) => {
 
 export const refreshCustomCursor = () => {
     if (inflight) return inflight;
-    inflight = api.get('/lms-update/cursor')
+    inflight = lmsUpdateAPI.getCursor()
         .then((res) => {
             const data = res.data?.data;
             cached = data && data.cssUrl ? data : null;

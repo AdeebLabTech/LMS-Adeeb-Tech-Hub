@@ -4,7 +4,7 @@ import { FileText, CheckCircle, Clock, Search, RefreshCw, ExternalLink, Trash2, 
 import Badge from '../../../components/ui/Badge';
 import Loader from '../../../components/ui/Loader';
 import { formatDateTime } from '../../../utils/dateFormatter';
-import api from '../../../services/api';
+import { dailyTaskAPI } from '../../../services/api';
 import RichTextContent from '../../../components/ui/RichTextContent';
 import { stripHtmlToText } from '../../../utils/richText';
 
@@ -25,7 +25,7 @@ const DailyTasksTab = ({ course, students = [] }) => {
 
         setIsLoading(true);
         try {
-            const res = await api.get(`/daily-tasks/course/${courseId}`);
+            const res = await dailyTaskAPI.getByCourse(courseId);
             setTasks(res.data.data || []);
         } catch (error) {
             console.error('Error fetching daily tasks:', error);
@@ -77,7 +77,7 @@ const DailyTasksTab = ({ course, students = [] }) => {
         if (!confirm('Are you sure you want to delete this log entry permanently?')) return;
         setIsSubmitting(true);
         try {
-            await api.delete(`/daily-tasks/${task._id}`);
+            await dailyTaskAPI.delete(task._id);
             setTasks(prev => prev.filter(t => t._id !== task._id));
             alert('Log entry deleted successfully');
         } catch (error) {
@@ -91,7 +91,7 @@ const DailyTasksTab = ({ course, students = [] }) => {
     const submitVerification = async (taskId, status, marks, feedback) => {
         setIsSubmitting(true);
         try {
-            const res = await api.put(`/daily-tasks/${taskId}/grade`, {
+            const res = await dailyTaskAPI.grade(taskId, {
                 status,
                 marks: marks || gradingMarks,
                 feedback: feedback || gradingFeedback

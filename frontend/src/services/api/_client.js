@@ -66,12 +66,19 @@ export async function runCount(query) {
 
 // --- current session ---------------------------------------------------------
 
-/** Stored login (same localStorage keys the old backend flow used). */
+/** Stored login (matches authSlice.js: checks both localStorage and sessionStorage). */
 export function getSession() {
     try {
-        const user = localStorage.getItem('user');
+        const rawUser = localStorage.getItem('user') || sessionStorage.getItem('user');
         const token = localStorage.getItem('token') || sessionStorage.getItem('token');
-        return { user: user ? JSON.parse(user) : null, token };
+        if (!rawUser) return { user: null, token };
+        const user = JSON.parse(rawUser);
+        // Normalize _id / id so legacy sessions and register() payloads work everywhere
+        if (user && typeof user === 'object') {
+            if (!user._id && user.id) user._id = user.id;
+            if (!user.id && user._id) user.id = user._id;
+        }
+        return { user, token };
     } catch {
         return { user: null, token: null };
     }
@@ -79,7 +86,8 @@ export function getSession() {
 
 /** Current user's `_id` (the old code's req.user._id). */
 export function currentUserId() {
-    return getSession().user?._id || null;
+    const user = getSession().user;
+    return user?._id || user?.id || null;
 }
 
 /** Throw if nobody is logged in (mirrors 401 from the old API). */
@@ -120,10 +128,17 @@ export async function attachRefs(rows, spec) {
             for (const r of list) if (r && as in r === false) r[as] = null;
             continue;
         }
-        const { data, error } = await supabase.from(table).select('*').in('_id', ids);
-        if (error) throw fail(error.message || 'populate failed', 400, { code: error.code });
+        // Batch `.in('_id', ...)` calls so large lists never hit URL-length limits
+        const CHUNK_SIZE = 100;
+        const fetched = [];
+        for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
+            const chunk = ids.slice(i, i + CHUNK_SIZE);
+            const { data, error } = await supabase.from(table).select('*').in('_id', chunk);
+            if (error) throw fail(error.message || 'populate failed', 400, { code: error.code });
+            if (data) fetched.push(...data);
+        }
 
-        const byId = new Map((data || []).map(d => [d._id, d]));
+        const byId = new Map(fetched.map(d => [d._id, d]));
         for (const r of list) {
             if (!r) continue;
             r[as] = r[field] ? (byId.get(r[field]) ?? null) : null;

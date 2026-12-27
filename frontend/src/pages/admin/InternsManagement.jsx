@@ -727,7 +727,7 @@ const InternsManagement = () => {
         formData.append('report', generated.blob, generated.fileName);
         const response = await reportAPI.uploadInternReport(intern._id, formData);
         return {
-            reportUrl: `https://adeebtechhub.online${response.data.path}`,
+            reportUrl: response.data.url || (response.data.path?.startsWith('http') ? response.data.path : `https://adeebtechhub.online${response.data.path}`),
             enrollments
         };
     };

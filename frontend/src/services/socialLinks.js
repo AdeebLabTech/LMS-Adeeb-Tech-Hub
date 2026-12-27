@@ -1,4 +1,4 @@
-import api from './api';
+import { lmsUpdateAPI } from './api';
 import { SOCIAL_LINK_GROUPS } from '../constants/socialLinks';
 
 const STORAGE_KEY = 'socialLinkGroups';
@@ -21,7 +21,7 @@ export const getSocialLinkGroups = () => cached;
 
 export const refreshSocialLinkGroups = () => {
     if (inflight) return inflight;
-    inflight = api.get('/lms-update/social-links')
+    inflight = lmsUpdateAPI.getSocialLinks()
         .then((res) => {
             const data = res.data?.data;
             cached = Array.isArray(data) && data.length ? data : SOCIAL_LINK_GROUPS;

@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { Cake, Check, Mail } from 'lucide-react';
 import { io } from 'socket.io-client';
-import api, { emailAPI } from '../../services/api';
+import { emailAPI, userAPI } from '../../services/api';
 import { useSelector } from 'react-redux';
 import { showToast } from '../../utils/customToast';
 import { getBackendOrigin, getSocketURL } from '../../config/apiBaseUrl';
@@ -149,7 +149,7 @@ const BirthdayWish = ({ showShareActions = false }) => {
 
     const fetchBirthdays = async () => {
         try {
-            const res = await api.get('/users/birthdays');
+            const res = await userAPI.getBirthdays();
             if (res.data.success) setBirthdays(res.data.data);
         } catch (error) {
             console.error('Error fetching birthdays:', error);
@@ -195,7 +195,7 @@ const BirthdayWish = ({ showShareActions = false }) => {
         if (hasWished) return;
         try {
             setWishingId(id);
-            const res = await api.post(`/users/${id}/wish`);
+            const res = await userAPI.wish(id);
             if (res.data.success) {
                 lastLocalWishRef.current = Date.now();
                 celebrate();
