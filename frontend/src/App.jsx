@@ -3,26 +3,28 @@ import { useSelector } from 'react-redux';
 import { useEffect, lazy, Suspense } from 'react';
 import { MotionConfig } from 'framer-motion';
 import { subscribeToPushNotifications } from './utils/pushNotifications';
-import { refreshLoadingGifUrl } from './services/loadingGif';
+import { DEFAULT_LOADING_GIF, refreshLoadingGifUrl, useLoadingGifUrl } from './services/loadingGif';
 import { refreshCustomCursor } from './services/customCursor';
 
 // Layout (keep eagerly loaded - used on every authenticated page)
 import DashboardLayout from './components/layout/DashboardLayout';
 
-// Premium lazy-route loader — branded logo pulse + gradient progress sweep
-const PageLoader = () => (
-  <div className="fixed inset-0 z-[9999] flex flex-col items-center justify-center gap-5" style={{ background: 'linear-gradient(135deg, #0f172a 0%, #1e293b 100%)' }}>
-    <img
-      src="/logo.png"
-      alt=""
-      className="w-14 h-14 rounded-full border-2 border-orange-500/60 object-contain animate-page-loader-logo"
-      onError={(e) => { e.target.style.display = 'none'; }}
-    />
-    <div className="h-1.5 w-44 overflow-hidden rounded-full bg-white/10">
-      <div className="h-full w-1/2 rounded-full bg-gradient-to-r from-orange-500 to-amber-400 animate-page-loader-bar" />
+const PageLoader = () => {
+  const src = useLoadingGifUrl();
+  return (
+    <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-[var(--bg-main)]">
+      <img
+        src={src}
+        alt="Loading"
+        className="w-32 h-32 sm:w-40 sm:h-40 object-contain"
+        onError={(e) => {
+          e.target.onerror = null;
+          e.target.src = DEFAULT_LOADING_GIF;
+        }}
+      />
     </div>
-  </div>
-);
+  );
+};
 
 // Auth Pages (lazy loaded)
 const Login = lazy(() => import('./pages/auth/Login'));

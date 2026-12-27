@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { getLoadingGifUrl, refreshLoadingGifUrl } from '../../services/loadingGif';
+import { DEFAULT_LOADING_GIF, getLoadingGifUrl, refreshLoadingGifUrl } from '../../services/loadingGif';
 
 const Loader = ({ message = 'Loading...', size = 'md' }) => {
     const sizeClasses = {
@@ -43,7 +43,7 @@ const Loader = ({ message = 'Loading...', size = 'md' }) => {
                     style={{ imageRendering: 'auto' }}
                     onError={(e) => {
                         e.target.onerror = null;
-                        e.target.src = 'https://i.giphy.com/media/v1.Y2lkPTc5MGI3NjExNHJueXp4YnlpNXJueXp4YnlpNXJueXp4YnlpNXJueXp4YnlpNXJueSZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/3o7bu3XilJ5BOiSGic/giphy.gif';
+                        e.target.src = DEFAULT_LOADING_GIF;
                     }}
                 />
             </motion.div>
