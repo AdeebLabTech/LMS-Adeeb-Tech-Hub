@@ -634,14 +634,17 @@ export const courseAPI = {
         requireRole(user, 'teacher', 'admin');
         const teacherId = str(user._id);
 
-        // Courses where this teacher is assigned AND not paused
+        // Courses where this teacher is assigned AND not paused.
+        // Filter client-side with teacherCoursesFilter() instead of PostgREST
+        // `.contains('teachers', [teacherId])`, which sends Postgres array
+        // syntax `{id}` and throws `22P02: invalid input syntax for type json`
+        // when `teachers` is a json/jsonb column.
         const { data: assigned } = await run(
             supabase
                 .from('courses')
                 .select(
                     '_id, title, category, targetAudience, location, city, isActive, durationMonths, bookLink, teachers, pausedTeachers'
                 )
-                .contains('teachers', [teacherId])
                 .order('createdAt', { ascending: true })
         );
         const allCourses = teacherCoursesFilter(assigned || [], teacherId).filter(
