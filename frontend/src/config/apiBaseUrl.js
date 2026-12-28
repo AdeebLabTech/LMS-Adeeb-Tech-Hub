@@ -1,7 +1,7 @@
 /**
- * Canonical live backend: same-origin only. /api is proxied to the live API
- * deployment by the hosting layer (see vercel.json rewrites). No external
- * backend origin — keep API, socket and upload traffic on this deployment.
+ * Canonical live backend: same-origin only. /api must be served by the
+ * hosting layer (reverse proxy). No external backend origin is hardcoded —
+ * keep API, socket and upload traffic on this deployment.
  */
 export const PRODUCTION_API = '/api';
 

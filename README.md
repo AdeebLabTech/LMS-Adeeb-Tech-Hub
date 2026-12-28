@@ -18,7 +18,7 @@ If you see *"Cannot reach the server"*, run `npm run dev` in the `backend` folde
 
 ## Servers
 
-- Backend: same-origin `/api` (proxied by `frontend/vercel.json` to the live API host)
+- Backend: same-origin `/api` (hosting layer reverse proxy ke through backend par jata hai)
 - Frontend: https://adeebtechhub.online
 
 ## Portal / Report Links
@@ -54,10 +54,10 @@ All now point to https://adeebtechhub.online/.
 3. In `backend/.env` set:
    - `EMAIL_USER=your@gmail.com`
    - `EMAIL_PASS=16_character_app_password` (no spaces)
-4. On **Render** (production API), add the same `EMAIL_USER` and `EMAIL_PASS` in Environment.
+4. Production backend environment me same `EMAIL_USER` aur `EMAIL_PASS` set karein.
 5. Restart backend after changing `.env`.
 
-**Note:** Gmail SMTP is often blocked on Render free tier. If emails fail, check your Gmail App Password.
+**Note:** Agar emails fail hon to Gmail App Password check karein.
 
 ### Forgot password email template
 
