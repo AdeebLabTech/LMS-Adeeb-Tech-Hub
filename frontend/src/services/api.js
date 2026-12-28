@@ -8,7 +8,7 @@
  * without changes.
  *
  * Server-only features that require Supabase Edge Functions (501) or Realtime:
- *   - Auth: `googleLogin`, `googleRegister`, `forgotPassword` OTP email delivery
+ *   - Auth: `forgotPassword` OTP email delivery
  *   - Email: `emailAPI.send` (SMTP)
  *   - Google Drive: `getAuthUrl`, `upload`, `deleteFile`, `listFolderFiles`
  *   - Realtime (was socket.io / web-push): 26 files still import `socket.io-client`
