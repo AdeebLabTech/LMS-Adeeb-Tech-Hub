@@ -453,6 +453,17 @@ export const attendanceAPI = {
         const user = requireUser();
         const userIdStr = String(user._id);
 
+        // Weekly off days for this role (studentHolidayDays / internHolidayDays).
+        // An off day the teacher never marked must stay blank in the student
+        // panel — it is a holiday, not an automatic absent.
+        const holidayKey =
+            user.role === 'intern'
+                ? 'internHolidayDays'
+                : user.role === 'student'
+                    ? 'studentHolidayDays'
+                    : null;
+        const holidayDays = holidayKey ? await getSettingValue(holidayKey) : [];
+
         const { data: attendances, error } = await supabase
             .from('attendances')
             .select('*')
@@ -460,15 +471,23 @@ export const attendanceAPI = {
             .order('date', { ascending: true });
         if (error) throw fail(error.message || 'Database request failed', error.status || 400, { code: error.code });
 
-        const myHistory = attendances.map((a) => {
+        const myHistory = [];
+        for (const a of attendances) {
             const recs = Array.isArray(a.records) ? a.records : [];
             const userRecord = recs.find((r) => String(r?.user?._id ?? r?.user) === userIdStr);
-            return {
+
+            if (!userRecord) {
+                // Day off (weekly holiday or flagged holiday) → no record = blank.
+                const dow = new Date(new Date(a.date).getTime() + PKT_OFFSET_MS).getUTCDay();
+                if (a.isHoliday === true || holidayDays.includes(dow)) continue;
+            }
+
+            myHistory.push({
                 date: a.date,
                 status: userRecord ? userRecord.status : 'absent',
                 markedAt: userRecord ? userRecord.markedAt : null,
-            };
-        });
+            });
+        }
         return ok({ success: true, attendances: myHistory });
     },
 
