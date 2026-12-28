@@ -453,6 +453,17 @@ export const attendanceAPI = {
         const user = requireUser();
         const userIdStr = String(user._id);
 
+        // Weekly off days for this role (studentHolidayDays / internHolidayDays).
+        // An off day the teacher never marked must stay blank in the student
+        // panel — it is a holiday, not an automatic absent.
+        const holidayKey =
+            user.role === 'intern'
+                ? 'internHolidayDays'
+                : user.role === 'student'
+                    ? 'studentHolidayDays'
+                    : null;
+        const holidayDays = holidayKey ? await getSettingValue(holidayKey) : [];
+
         const { data: attendances, error } = await supabase
             .from('attendances')
             .select('*')
@@ -460,15 +471,58 @@ export const attendanceAPI = {
             .order('date', { ascending: true });
         if (error) throw fail(error.message || 'Database request failed', error.status || 400, { code: error.code });
 
-        const myHistory = attendances.map((a) => {
+        // --- Attendance window: first present → certificate issued ------------
+        // A learner's record starts on the day they were first marked present
+        // and stops on the day their certificate was issued. Days outside that
+        // window stay blank instead of counting as an absent.
+        let firstPresent = null;
+        for (const a of attendances) {
+            const recs = Array.isArray(a.records) ? a.records : [];
+            const markedPresent = recs.some(
+                (r) => String(r?.user?._id ?? r?.user) === userIdStr && r.status === 'present'
+            );
+            if (!markedPresent) continue;
+            const day = formatAttendanceDate(a.date);
+            if (!firstPresent || day < firstPresent) firstPresent = day;
+        }
+        // Never marked present → nothing has started yet for this learner.
+        if (!firstPresent) return ok({ success: true, attendances: [] });
+
+        const { data: certRows, error: certErr } = await supabase
+            .from('certificates')
+            .select('issuedAt, createdAt')
+            .eq('user', userIdStr)
+            .eq('course', str(courseId))
+            .limit(1);
+        if (certErr) {
+            throw fail(certErr.message || 'Database request failed', certErr.status || 400, { code: certErr.code });
+        }
+        const issuedAt = certRows?.[0]?.issuedAt || certRows?.[0]?.createdAt || null;
+        const issuedDay = issuedAt ? formatAttendanceDate(issuedAt) : null;
+        // An end date before the start date would leave no window at all — ignore it.
+        const lastDay = issuedDay && issuedDay >= firstPresent ? issuedDay : null;
+
+        const myHistory = [];
+        for (const a of attendances) {
+            const day = formatAttendanceDate(a.date);
+            if (day < firstPresent) continue; // before the first present
+            if (lastDay && day > lastDay) continue; // certificate already issued
+
             const recs = Array.isArray(a.records) ? a.records : [];
             const userRecord = recs.find((r) => String(r?.user?._id ?? r?.user) === userIdStr);
-            return {
+
+            if (!userRecord) {
+                // Day off (weekly holiday or flagged holiday) → no record = blank.
+                const dow = new Date(new Date(a.date).getTime() + PKT_OFFSET_MS).getUTCDay();
+                if (a.isHoliday === true || holidayDays.includes(dow)) continue;
+            }
+
+            myHistory.push({
                 date: a.date,
                 status: userRecord ? userRecord.status : 'absent',
                 markedAt: userRecord ? userRecord.markedAt : null,
-            };
-        });
+            });
+        }
         return ok({ success: true, attendances: myHistory });
     },
 

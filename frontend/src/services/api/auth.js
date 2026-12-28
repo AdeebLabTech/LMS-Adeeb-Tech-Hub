@@ -21,7 +21,8 @@
  *
  * Deliberately NOT reproduced (server-only):
  *   - SMTP email delivery (forgot-password)   → 501 after the DB write
- *   - Google ID-token / OAuth verification    → 501 (needs client secrets)
+ *   - Google OAuth verification            → browser fetch() against Google's
+ *                                             userinfo endpoint (no secret)
  *   - in-memory rate limiting, socket.io fan-out, Cloudinary deletes
  */
 
@@ -295,6 +296,194 @@ async function syncLinkedProfile(user) {
     }
 
     return user;
+}
+
+// ---------------------------------------------------------------------------
+// Google OAuth (Identity Services token client → userinfo, no client secret)
+// ---------------------------------------------------------------------------
+
+const GOOGLE_USERINFO_URL = 'https://www.googleapis.com/oauth2/v3/userinfo';
+const GOOGLE_TOKENINFO_URL = 'https://www.googleapis.com/oauth2/v3/tokeninfo';
+// Roles that may be provisioned from a Google signup (never `admin`).
+const GOOGLE_SIGNUP_ROLES = ['student', 'teacher', 'intern', 'job'];
+
+/**
+ * Exchange the Google access token minted by the GSI token client for the
+ * account profile (`sub`, `email`, `name`, `picture`).
+ *
+ * A best-effort audience check runs first so a token issued to some other
+ * OAuth client is rejected; Google's public endpoints are CORS-enabled and a
+ * failure there never blocks sign-in — the userinfo call below is the
+ * authority on whether the token is valid.
+ */
+async function fetchGoogleProfile(accessToken) {
+    if (typeof accessToken !== 'string' || !accessToken.trim()) {
+        throw fail('Google sign-in did not return an access token. Please try again.', 400);
+    }
+
+    try {
+        const infoRes = await fetch(
+            `${GOOGLE_TOKENINFO_URL}?access_token=${encodeURIComponent(accessToken)}`
+        );
+        if (infoRes.ok) {
+            const info = await infoRes.json().catch(() => null);
+            const clientId = import.meta.env?.VITE_GOOGLE_CLIENT_ID;
+            if (info?.aud && clientId && info.aud !== clientId) {
+                throw fail('This Google sign-in was not issued for this application.', 403);
+            }
+        }
+    } catch (err) {
+        // Only our own fail() errors (audience mismatch) propagate; network
+        // hiccups fall through to the userinfo verification below.
+        if (err?.response) throw err;
+    }
+
+    let res;
+    try {
+        res = await fetch(GOOGLE_USERINFO_URL, {
+            headers: { Authorization: `Bearer ${accessToken}` },
+        });
+    } catch {
+        throw fail('Could not reach Google to verify your account. Check your connection and try again.', 503);
+    }
+
+    if (res.status === 401 || res.status === 403) {
+        throw fail('Your Google session has expired. Please try signing in again.', 401);
+    }
+    if (!res.ok) {
+        throw fail('Google sign-in could not be verified right now. Please try again.', 502);
+    }
+
+    let profile;
+    try {
+        profile = await res.json();
+    } catch {
+        throw fail('Google returned an unexpected response. Please try again.', 502);
+    }
+
+    if (!profile?.sub || !profile?.email) {
+        throw fail('This Google account did not share an email address with us.', 400, {
+            scope: 'openid email profile',
+        });
+    }
+    if (profile.email_verified === false) {
+        throw fail('Please verify your email address with Google, then try again.', 400);
+    }
+
+    return profile;
+}
+
+/** Shared tail of googleLogin/googleRegister: session payload for `user`. */
+async function finishGoogleSignIn(user, profile) {
+    // Same revocation rule as login(): admins are never locked out here.
+    if (user.role !== 'admin' && !user.isVerified) {
+        throw fail('Your account has been suspended by admin. Please contact support.', 403, {
+            isRevoked: true,
+        });
+    }
+
+    const normalizedEmail = String(profile.email).trim().toLowerCase();
+    const patch = { lastSeen: nowISO() };
+    // Normalize legacy mixed-case emails (login() does the same).
+    if (user.email && user.email !== normalizedEmail) patch.email = normalizedEmail;
+    // Adopt the Google avatar only when the account has none yet.
+    if (!user.photo && profile.picture) patch.photo = profile.picture;
+
+    const updated = await updateUserRow(user._id, patch);
+    const sessionUser = updated || { ...user, ...patch };
+
+    await syncLinkedProfile(sessionUser);
+
+    return ok({
+        success: true,
+        token: mintToken(sessionUser._id),
+        user: buildAuthUserResponse(sessionUser),
+        isNew: false,
+    });
+}
+
+/**
+ * Find (or create) the account behind a verified Google profile and sign in.
+ *
+ *   createIfMissing: false → googleLogin  → existing accounts only
+ *   createIfMissing: true  → googleRegister → provisions the requested portal
+ *                            (unique per (email, role), exactly like register())
+ */
+async function googleSignIn({ profile, requestedRole, createIfMissing }) {
+    const email = String(profile.email).trim().toLowerCase();
+    const accounts = await findUsersByEmail(email);
+
+    const requested = typeof requestedRole === 'string' ? requestedRole.trim().toLowerCase() : '';
+    const targetRole = createIfMissing
+        ? GOOGLE_SIGNUP_ROLES.includes(requested)
+            ? requested
+            : 'student'
+        : requested;
+
+    // Signup signs into the exact portal it was clicked on (register() also
+    // keys on (email, role)); plain login() uses the shared role priority.
+    const existing = createIfMissing
+        ? (targetRole ? accounts.find((u) => u.role === targetRole) : null)
+        : pickUserByRolePriority(accounts);
+
+    if (existing) return finishGoogleSignIn(existing, profile);
+
+    if (!createIfMissing) {
+        throw fail('No account is linked to this Google account. Please sign up first.', 404);
+    }
+
+    const userId = newId();
+    const ts = nowISO();
+
+    // Linked portals share one roll number; otherwise mint the next one.
+    let assignedRollNo = accounts.find((a) => a.rollNo)?.rollNo || null;
+    if (!assignedRollNo) assignedRollNo = await getNextRollNo();
+
+    const userData = {
+        _id: userId,
+        name: String(profile.name || email.split('@')[0] || 'Google User').trim(),
+        email,
+        // Credentials stay with Google — no password is stored for this row.
+        password: null,
+        role: targetRole,
+        isVerified: true, // same default as register(); admin can still revoke
+        photo: profile.picture || null,
+        rollNo: assignedRollNo,
+        createdAt: ts,
+        updatedAt: ts,
+    };
+
+    const { data: inserted, error: insertErr } = await supabase
+        .from('users')
+        .insert(userData)
+        .select();
+
+    if (insertErr) {
+        // Concurrent signup won the (email, role) race → sign into that row.
+        if (insertErr.code === '23505') {
+            const raced = (await findUsersByEmail(email)).find((u) => u.role === targetRole);
+            if (raced) return finishGoogleSignIn(raced, profile);
+            throw fail(
+                `Account already exists for this email as a ${targetRole}. Please try logging in.`,
+                400
+            );
+        }
+        throw dbFail(insertErr);
+    }
+
+    const created = inserted?.[0];
+
+    // Roll number links this portal to any account the person already has.
+    if (accounts.length) await updateUsersByIds(accounts.map((a) => a._id), { rollNo: assignedRollNo });
+    // Propagate name/photo to linked accounts (never touches their passwords).
+    await syncLinkedProfile(created);
+
+    return ok({
+        success: true,
+        token: mintToken(created._id),
+        user: buildAuthUserResponse(created),
+        isNew: true,
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -614,17 +803,30 @@ export const authAPI = {
     },
 
     /**
-     * POST /api/auth/google — server-side Google client secrets required.
+     * POST /api/auth/google — { accessToken, role? }
+     * → { success, token, user }  (existing accounts only; 404 when the Google
+     *   email has no account yet so the UI can point at signup)
      */
-    googleLogin: async () => {
-        throw fail('Google sign-in requires a server function', 501);
+    googleLogin: async (payload = {}) => {
+        const profile = await fetchGoogleProfile(payload.accessToken);
+        return googleSignIn({
+            profile,
+            requestedRole: payload.role,
+            createIfMissing: false,
+        });
     },
 
     /**
-     * POST /api/auth/google/register — server-side Google client secrets required.
+     * POST /api/auth/google/register — { accessToken, role }
+     * → { success, token, user, isNew }  (find-or-create for that portal)
      */
-    googleRegister: async () => {
-        throw fail('Google sign-in requires a server function', 501);
+    googleRegister: async (payload = {}) => {
+        const profile = await fetchGoogleProfile(payload.accessToken);
+        return googleSignIn({
+            profile,
+            requestedRole: payload.role,
+            createIfMissing: true,
+        });
     },
 
     /**

@@ -1,0 +1,364 @@
+{
+  "createdAt": "2026-12-28T12:22:58.258Z",
+  "reason": "Sunday absent records removed for intern-role users",
+  "rows": [
+    {
+      "_id": "6988dd3267dabb031f5833df",
+      "date": "2026-02-07T19:00:00+00:00",
+      "isLocked": true,
+      "before": [
+        {
+          "_id": "6988dd3267dabb031f5833e3",
+          "user": "697f2539029b8b590ff71a99",
+          "status": "absent",
+          "markedAt": "2026-02-08T19:00:02.594Z"
+        }
+      ],
+      "after": []
+    },
+    {
+      "_id": "6988dd3467dabb031f5833ff",
+      "date": "2026-02-07T19:00:00+00:00",
+      "isLocked": true,
+      "before": [
+        {
+          "_id": "6988dd3567dabb031f583403",
+          "user": "6984ab82b16d77b370d1da6c",
+          "status": "absent",
+          "markedAt": "2026-02-08T19:00:05.103Z"
+        }
+      ],
+      "after": []
+    },
+    {
+      "_id": "6988dd3967dabb031f583457",
+      "date": "2026-02-07T19:00:00+00:00",
+      "isLocked": true,
+      "before": [
+        {
+          "_id": "6988dd3967dabb031f58345b",
+          "user": "697fa635f525fb948dcac542",
+          "status": "absent",
+          "markedAt": "2026-02-08T19:00:09.850Z"
+        }
+      ],
+      "after": []
+    },
+    {
+      "_id": "699b988241610c36dbd2196c",
+      "date": "2026-02-22T00:00:00+00:00",
+      "isLocked": true,
+      "before": [
+        {
+          "_id": "699b988241610c36dbd2196f",
+          "user": "69821acd8af0625352be277a",
+          "status": "absent",
+          "markedAt": "2026-02-23T00:00:02.857Z"
+        }
+      ],
+      "after": []
+    },
+    {
+      "_id": "699b988341610c36dbd21972",
+      "date": "2026-02-22T00:00:00+00:00",
+      "isLocked": true,
+      "before": [
+        {
+          "_id": "699b988341610c36dbd21975",
+          "user": "698090243ad20897655dab10",
+          "status": "absent",
+          "markedAt": "2026-02-23T00:00:03.839Z"
+        }
+      ],
+      "after": []
+    },
+    {
+      "_id": "699b988541610c36dbd2197c",
+      "date": "2026-02-22T00:00:00+00:00",
+      "isLocked": true,
+      "before": [
+        {
+          "_id": "699b988541610c36dbd2197f",
+          "user": "6989f7626e2be1dd9f1dbf5d",
+          "status": "absent",
+          "markedAt": "2026-02-23T00:00:05.357Z"
+        }
+      ],
+      "after": []
+    },
+    {
+      "_id": "699b988541610c36dbd21982",
+      "date": "2026-02-22T00:00:00+00:00",
+      "isLocked": true,
+      "before": [
+        {
+          "_id": "699b988641610c36dbd21987",
+          "user": "697f2539029b8b590ff71a99",
+          "status": "absent",
+          "markedAt": "2026-02-23T00:00:06.057Z"
+        },
+        {
+          "_id": "699b988641610c36dbd21988",
+          "user": "69863538b0053f278d714c19",
+          "status": "absent",
+          "markedAt": "2026-02-23T00:00:06.057Z"
+        },
+        {
+          "_id": "699b988641610c36dbd21989",
+          "user": "69861c99b0053f278d7144d6",
+          "status": "absent",
+          "markedAt": "2026-02-23T00:00:06.057Z"
+        }
+      ],
+      "after": []
+    },
+    {
+      "_id": "699b988841610c36dbd21998",
+      "date": "2026-02-22T00:00:00+00:00",
+      "isLocked": true,
+      "before": [
+        {
+          "_id": "699b988941610c36dbd2199b",
+          "user": "6998b6f70c47f28093d08f67",
+          "status": "absent",
+          "markedAt": "2026-02-23T00:00:09.165Z"
+        }
+      ],
+      "after": []
+    },
+    {
+      "_id": "699b988941610c36dbd2199e",
+      "date": "2026-02-22T00:00:00+00:00",
+      "isLocked": true,
+      "before": [
+        {
+          "_id": "699b988941610c36dbd219a1",
+          "user": "6984ab82b16d77b370d1da6c",
+          "status": "absent",
+          "markedAt": "2026-02-23T00:00:09.898Z"
+        }
+      ],
+      "after": []
+    },
+    {
+      "_id": "699b989141610c36dbd219cc",
+      "date": "2026-02-22T00:00:00+00:00",
+      "isLocked": true,
+      "before": [
+        {
+          "_id": "699b989141610c36dbd219ce",
+          "user": "697fa635f525fb948dcac542",
+          "status": "absent",
+          "markedAt": "2026-02-23T00:00:17.783Z"
+        }
+      ],
+      "after": []
+    },
+    {
+      "_id": "69a48cb2fbb2485c1380e3b3",
+      "date": "2026-03-01T00:00:00+00:00",
+      "isLocked": true,
+      "before": [
+        {
+          "_id": "69a48cb2fbb2485c1380e3b7",
+          "user": "69821acd8af0625352be277a",
+          "status": "absent",
+          "markedAt": "2026-03-01T19:00:02.674Z"
+        }
+      ],
+      "after": []
+    },
+    {
+      "_id": "69a48cb3fbb2485c1380e3bb",
+      "date": "2026-03-01T00:00:00+00:00",
+      "isLocked": true,
+      "before": [
+        {
+          "_id": "69a48cb3fbb2485c1380e3be",
+          "user": "698090243ad20897655dab10",
+          "status": "absent",
+          "markedAt": "2026-03-01T19:00:03.235Z"
+        }
+      ],
+      "after": []
+    },
+    {
+      "_id": "69a48cb4fbb2485c1380e3db",
+      "date": "2026-03-01T00:00:00+00:00",
+      "isLocked": true,
+      "before": [
+        {
+          "_id": "69a48cb4fbb2485c1380e3e2",
+          "user": "6989f7626e2be1dd9f1dbf5d",
+          "status": "absent",
+          "markedAt": "2026-03-01T19:00:04.354Z"
+        }
+      ],
+      "after": []
+    },
+    {
+      "_id": "69a48cb4fbb2485c1380e3e9",
+      "date": "2026-03-01T00:00:00+00:00",
+      "isLocked": true,
+      "before": [
+        {
+          "_id": "69a48cb4fbb2485c1380e3f0",
+          "user": "697f2539029b8b590ff71a99",
+          "status": "absent",
+          "markedAt": "2026-03-01T19:00:04.915Z"
+        },
+        {
+          "_id": "69a48cb4fbb2485c1380e3f1",
+          "user": "69863538b0053f278d714c19",
+          "status": "absent",
+          "markedAt": "2026-03-01T19:00:04.915Z"
+        },
+        {
+          "_id": "69a48cb4fbb2485c1380e3f2",
+          "user": "69861c99b0053f278d7144d6",
+          "status": "absent",
+          "markedAt": "2026-03-01T19:00:04.916Z"
+        }
+      ],
+      "after": []
+    },
+    {
+      "_id": "69a48cb6fbb2485c1380e40d",
+      "date": "2026-03-01T00:00:00+00:00",
+      "isLocked": true,
+      "before": [
+        {
+          "_id": "69a48cb7fbb2485c1380e413",
+          "user": "6998b6f70c47f28093d08f67",
+          "status": "absent",
+          "markedAt": "2026-03-01T19:00:07.162Z"
+        }
+      ],
+      "after": []
+    },
+    {
+      "_id": "69a48cb7fbb2485c1380e417",
+      "date": "2026-03-01T00:00:00+00:00",
+      "isLocked": true,
+      "before": [
+        {
+          "_id": "69a48cb7fbb2485c1380e41a",
+          "user": "6984ab82b16d77b370d1da6c",
+          "status": "absent",
+          "markedAt": "2026-03-01T19:00:07.721Z"
+        }
+      ],
+      "after": []
+    },
+    {
+      "_id": "69a48cbdfbb2485c1380e469",
+      "date": "2026-03-01T00:00:00+00:00",
+      "isLocked": true,
+      "before": [
+        {
+          "_id": "69a48cbdfbb2485c1380e46b",
+          "user": "697fa635f525fb948dcac542",
+          "status": "absent",
+          "markedAt": "2026-03-01T19:00:13.869Z"
+        }
+      ],
+      "after": []
+    },
+    {
+      "_id": "69adc731dba02b61ee74a78a",
+      "date": "2026-03-07T19:00:00+00:00",
+      "isLocked": true,
+      "before": [
+        {
+          "_id": "69adc731dba02b61ee74a78e",
+          "user": "69821acd8af0625352be277a",
+          "status": "absent",
+          "markedAt": "2026-03-08T19:00:01.792Z"
+        }
+      ],
+      "after": []
+    },
+    {
+      "_id": "69adc732dba02b61ee74a791",
+      "date": "2026-03-07T19:00:00+00:00",
+      "isLocked": true,
+      "before": [
+        {
+          "_id": "69adc732dba02b61ee74a795",
+          "user": "698090243ad20897655dab10",
+          "status": "absent",
+          "markedAt": "2026-03-08T19:00:02.356Z"
+        }
+      ],
+      "after": []
+    },
+    {
+      "_id": "69adc733dba02b61ee74a79c",
+      "date": "2026-03-07T19:00:00+00:00",
+      "isLocked": true,
+      "before": [
+        {
+          "_id": "69adc733dba02b61ee74a7a0",
+          "user": "6989f7626e2be1dd9f1dbf5d",
+          "status": "absent",
+          "markedAt": "2026-03-08T19:00:03.486Z"
+        }
+      ],
+      "after": []
+    },
+    {
+      "_id": "69adc733dba02b61ee74a7a3",
+      "date": "2026-03-07T19:00:00+00:00",
+      "isLocked": true,
+      "before": [
+        {
+          "_id": "69adc734dba02b61ee74a7ab",
+          "user": "697f2539029b8b590ff71a99",
+          "status": "absent",
+          "markedAt": "2026-03-08T19:00:04.048Z"
+        },
+        {
+          "_id": "69adc734dba02b61ee74a7ac",
+          "user": "69863538b0053f278d714c19",
+          "status": "absent",
+          "markedAt": "2026-03-08T19:00:04.048Z"
+        },
+        {
+          "_id": "69adc734dba02b61ee74a7ad",
+          "user": "69861c99b0053f278d7144d6",
+          "status": "absent",
+          "markedAt": "2026-03-08T19:00:04.049Z"
+        }
+      ],
+      "after": []
+    },
+    {
+      "_id": "69adc736dba02b61ee74a7bf",
+      "date": "2026-03-07T19:00:00+00:00",
+      "isLocked": true,
+      "before": [
+        {
+          "_id": "69adc736dba02b61ee74a7c3",
+          "user": "6998b6f70c47f28093d08f67",
+          "status": "absent",
+          "markedAt": "2026-03-08T19:00:06.292Z"
+        }
+      ],
+      "after": []
+    },
+    {
+      "_id": "69adc736dba02b61ee74a7c6",
+      "date": "2026-03-07T19:00:00+00:00",
+      "isLocked": true,
+      "before": [
+        {
+          "_id": "69adc736dba02b61ee74a7ca",
+          "user": "6984ab82b16d77b370d1da6c",
+          "status": "absent",
+          "markedAt": "2026-03-08T19:00:06.854Z"
+        }
+      ],
+      "after": []
+    }
+  ]
+}
