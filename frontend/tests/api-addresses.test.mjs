@@ -14,8 +14,10 @@ test('REST, uploads and sockets use the same backend in dev, preview and product
             assert.equal(result.uploads, 'http://localhost:5000');
             assert.equal(result.api, dev ? '/api' : 'http://localhost:5000/api');
         } else {
-            assert.equal(result.api, result.uploads + '/api');
-            assert.match(result.api, /^https:/);
+            // Production: same-origin only — no external backend host.
+            assert.equal(result.api, '/api');
+            assert.equal(result.uploads, result.socket);
+            assert.ok(!/^https?:\/\//.test(result.uploads), 'uploads must stay same-origin');
         }
     }
 });

@@ -18,7 +18,7 @@ If you see *"Cannot reach the server"*, run `npm run dev` in the `backend` folde
 
 ## Servers
 
-- Backend: https://darksalmon-grasshopper-335002.hostingersite.com
+- Backend: same-origin `/api` (proxied by `frontend/vercel.json` to the live API host)
 - Frontend: https://adeebtechhub.online
 
 ## Portal / Report Links

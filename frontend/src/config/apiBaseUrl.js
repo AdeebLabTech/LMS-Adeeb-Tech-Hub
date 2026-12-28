@@ -1,12 +1,15 @@
-/** Canonical live backend. Keep API and socket traffic on the same deployment. */
-export const PRODUCTION_API = 'https://darksalmon-grasshopper-335002.hostingersite.com/api';
-export const PRODUCTION_SOCKET = 'https://darksalmon-grasshopper-335002.hostingersite.com';
+/**
+ * Canonical live backend: same-origin only. /api is proxied to the live API
+ * deployment by the hosting layer (see vercel.json rewrites). No external
+ * backend origin — keep API, socket and upload traffic on this deployment.
+ */
+export const PRODUCTION_API = '/api';
 
 const isLocalHost = (host) => host === 'localhost' || host === '127.0.0.1';
 
 /**
  * Localhost / dev: Vite proxy (/api) in dev mode, direct http://localhost:5000/api in prod builds.
- * Production: Direct canonical Hostinger backend URL.
+ * Production: same-origin /api.
  */
 export const getApiBaseUrl = () => {
     if (typeof window !== 'undefined') {
@@ -36,7 +39,11 @@ export const getBackendOrigin = () => {
         if (typeof window !== 'undefined' && isLocalHost(window.location.hostname)) {
             return 'http://localhost:5000';
         }
-        return PRODUCTION_SOCKET;
+        // Same-origin: absolute origin when available (sockets need it), else relative.
+        if (typeof window !== 'undefined' && window.location && window.location.origin) {
+            return window.location.origin;
+        }
+        return '';
     }
     return base.replace(/\/api\/?$/, '');
 };
