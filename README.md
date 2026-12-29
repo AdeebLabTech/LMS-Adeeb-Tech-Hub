@@ -23,8 +23,6 @@ If you see *"Cannot reach the server"*, run `npm run dev` in the `backend` folde
 
 
 
-## Forgot password / reset email
-
 ### Gmail App Password
 
 1. Enable 2-Step Verification on the Gmail account.
