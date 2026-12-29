@@ -20,6 +20,10 @@ if (!isEmailConfigured()) {
     console.warn('⚠️ Replace placeholder EMAIL_USER / EMAIL_PASS in backend/.env with a real Gmail App Password.');
 }
 
+// Google Drive assignment uploads — needs GOOGLE_DRIVE_CLIENT_ID,
+// GOOGLE_DRIVE_CLIENT_SECRET and GOOGLE_DRIVE_REDIRECT_URI in backend/.env
+// (the redirect URI must be registered verbatim in Google Cloud Console and
+// must end in /api/google-drive/callback, because routes mount under /api).
 if (
     process.env.GOOGLE_DRIVE_CLIENT_ID &&
     process.env.GOOGLE_DRIVE_CLIENT_SECRET &&

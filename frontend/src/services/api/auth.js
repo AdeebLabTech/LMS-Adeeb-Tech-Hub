@@ -20,7 +20,9 @@
  *   - node `crypto` sha256            → Web Crypto (OTP / reset-token hashes)
  *
  * Deliberately NOT reproduced (server-only):
- *   - SMTP email delivery (forgot-password)   → 501 after the DB write
+ *   - SMTP email delivery (forgot-password)   → forwarded to the Express
+ *                                             backend via _server.js; 501 only
+ *                                             when the backend is unreachable
  *   - Google OAuth verification            → browser fetch() against Google's
  *                                             userinfo endpoint (no secret)
  *   - in-memory rate limiting, socket.io fan-out, Cloudinary deletes
@@ -29,6 +31,7 @@
 import { supabase } from '../../utils/supabase';
 import bcrypt from 'bcryptjs';
 import { ok, fail, requireUser, getSession, newId, nowISO, uploadFile } from './_client';
+import { serverRequest } from './_server';
 
 // ---------------------------------------------------------------------------
 // Shared helpers
@@ -984,7 +987,9 @@ export const authAPI = {
      * POST /api/auth/forgot-password
      *
      * DB parts reproduced (find account, mint 6-digit OTP, store its sha256
-     * with a 15-minute expiry). Delivery used SMTP → 501 afterwards.
+     * with a 15-minute expiry). Delivery is forwarded to the Express backend,
+     * which mails the OTP over SMTP; if the backend is unreachable the local
+     * flow still writes the OTP and fails with 501.
      * Accounts that do not exist still get the generic success response
      * (no email would have been sent for them).
      */
@@ -1001,6 +1006,23 @@ export const authAPI = {
         }
 
         const normalizedEmail = email.toLowerCase().trim();
+
+        // SMTP delivery lives on the Express backend: it generates the OTP,
+        // stores the same sha256 hash this flow's reset step reads, and mails
+        // it. Forward the request so the email actually goes out.
+        try {
+            const response = await serverRequest('/auth/forgot-password', {
+                method: 'POST',
+                json: { email: normalizedEmail },
+                auth: false,
+                retryOnAuth: false,
+            });
+            return ok(response.data, response.status);
+        } catch (error) {
+            // Backend unreachable (status 0) → fall through to the local flow.
+            if (!error.response || error.response.status !== 0) throw error;
+        }
+
         const { data: rows, error } = await supabase
             .from('users')
             .select('_id, email')

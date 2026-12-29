@@ -17,6 +17,7 @@
  */
 
 import { supabase } from '../../utils/supabase';
+import { serverRequest } from './_server';
 import {
     ok,
     fail,
@@ -118,7 +119,7 @@ async function deleteSetting(key) {
 }
 
 // ---------------------------------------------------------------------------
-// googleDriveAPI — backend/routes/googleDrive.js
+// googleDriveAPI — backend/routes/googleDrive.js (via the Express bridge)
 // ---------------------------------------------------------------------------
 
 /** Drive connections are shared across profiles that use the same email. */
@@ -162,69 +163,77 @@ async function getSharedDriveConnection(userId) {
 export const googleDriveAPI = {
     /**
      * GET /api/google-drive/status (protect)
-     * → { success: true, configured: false, connected, googleEmail }
+     * → { success: true, configured, connected, googleEmail }
+     *
+     * `configured` only exists server-side (it reflects GOOGLE_DRIVE_* env), so
+     * the backend answer wins; if the backend is unreachable we still report
+     * the connection stored in Supabase with configured=false.
      */
     getStatus: async () => {
         const user = requireUser();
-        const connection = await getSharedDriveConnection(user._id);
-        return ok({
-            success: true,
-            configured: false,
-            connected: Boolean(connection),
-            googleEmail: connection?.googleEmail || '',
-        });
+        try {
+            const response = await serverRequest('/google-drive/status');
+            return ok({
+                success: true,
+                configured: Boolean(response.data?.configured),
+                connected: Boolean(response.data?.connected),
+                googleEmail: response.data?.googleEmail || '',
+            });
+        } catch (error) {
+            if (error.response?.status === 401) throw error;
+            const connection = await getSharedDriveConnection(user._id);
+            return ok({
+                success: true,
+                configured: false,
+                connected: Boolean(connection),
+                googleEmail: connection?.googleEmail || '',
+            });
+        }
     },
 
     /**
      * GET /api/google-drive/auth-url (protect)
-     * Requires server-side OAuth client secret / JWT state signing.
+     * → { success: true, url }
      */
     getAuthUrl: async () => {
         requireUser();
-        throw fail(
-            'Google Drive OAuth requires a server (Supabase Edge Function).',
-            501,
-            { requiresEdgeFunction: true }
-        );
+        const response = await serverRequest('/google-drive/auth-url');
+        return ok({ success: true, url: response.data?.url });
     },
 
     /**
-     * POST /api/google-drive/upload (protect)
-     * Requires server-side OAuth refresh token decryption and Drive API access.
+     * POST /api/google-drive/upload (protect, multipart)
+     * → { success: true, file } (folder + files already on Drive)
      */
-    upload: async () => {
+    upload: async (formData, onUploadProgress) => {
         requireUser();
-        throw fail(
-            'Google Drive upload requires a server (Supabase Edge Function).',
-            501,
-            { requiresEdgeFunction: true }
-        );
+        const response = await serverRequest('/google-drive/upload', {
+            method: 'POST',
+            formData,
+            onUploadProgress,
+        });
+        return ok(response.data, response.status);
     },
 
     /**
      * DELETE /api/google-drive/files/:fileId (protect)
-     * Requires server-side OAuth refresh token decryption and Drive API access.
      */
-    deleteFile: async () => {
+    deleteFile: async (fileId) => {
         requireUser();
-        throw fail(
-            'Deleting files from Google Drive requires a server (Supabase Edge Function).',
-            501,
-            { requiresEdgeFunction: true }
-        );
+        const response = await serverRequest(`/google-drive/files/${encodeURIComponent(fileId)}`, {
+            method: 'DELETE',
+        });
+        return ok(response.data);
     },
 
     /**
      * GET /api/google-drive/folders/:folderId/files (protect)
-     * Requires server-side OAuth refresh token decryption and Drive API access.
+     * → { success: true, folder: { id, name, webViewLink, files: [...] } }
      */
-    listFolderFiles: async () => {
+    listFolderFiles: async (folderId) => {
         requireUser();
-        throw fail(
-            'Listing Google Drive folder files requires a server (Supabase Edge Function).',
-            501,
-            { requiresEdgeFunction: true }
-        );
+        const response = await serverRequest(`/google-drive/folders/${encodeURIComponent(folderId)}/files`);
+        return ok(response.data);
     },
 
     /**
@@ -343,16 +352,17 @@ export const reportAPI = {
 export const emailAPI = {
     /**
      * POST /api/email/send (protect + authorize('admin', 'teacher'))
-     * SMTP credentials and sending require a server / Edge Function.
+     * SMTP delivery lives on the Express backend; the request is forwarded
+     * there with the signed-in admin/teacher's backend JWT.
      */
-    send: async () => {
+    send: async (payload) => {
         const user = requireUser();
         requireRole(user, 'admin', 'teacher');
-        throw fail(
-            'Email sending requires a server (Supabase Edge Function).',
-            501,
-            { requiresEdgeFunction: true }
-        );
+        const response = await serverRequest('/email/send', {
+            method: 'POST',
+            json: payload || {},
+        });
+        return ok(response.data, response.status);
     },
 };
 

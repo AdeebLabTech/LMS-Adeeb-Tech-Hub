@@ -530,6 +530,59 @@ router.post('/login', async (req, res) => {
     }
 });
 
+// @route   POST /api/auth/session
+// @desc    Exchange a one-time nonce for a real backend JWT.
+//          The Supabase-backed frontend has no server JWT of its own, so it
+//          proves control of the signed-in account by writing sha256(nonce)
+//          into that user's passwordResetToken column (the same client-side
+//          write capability the rest of the app already relies on) and swaps
+//          the single-use proof for a token the `protect` middleware accepts
+//          (Google Drive, email, and other server-only routes).
+// @access  Public (single-use proof required)
+router.post('/session', async (req, res) => {
+    try {
+        const { userId, nonce } = req.body || {};
+        if (!userId || typeof nonce !== 'string' || nonce.trim().length < 16) {
+            return res.status(400).json({ success: false, message: 'Session proof is missing. Please log in again.' });
+        }
+
+        const hit = rateLimit(`sess:ip:${getClientIp(req)}`, 30, 15 * 60 * 1000);
+        if (!hit.allowed) return sendRateLimitResponse(res, hit.resetAt);
+
+        const user = await User.findById(userId).select('+password');
+        if (!user) {
+            return res.status(401).json({ success: false, message: 'Session could not be verified. Please log in again.' });
+        }
+
+        const expected = crypto.createHash('sha256').update(nonce.trim()).digest('hex');
+        const expiresAt = user.passwordResetExpires ? new Date(user.passwordResetExpires).getTime() : 0;
+        const verified = Boolean(user.passwordResetToken)
+            && user.passwordResetToken === expected
+            && expiresAt > Date.now();
+
+        // Single use: burn the proof whether or not it matched.
+        user.passwordResetToken = null;
+        user.passwordResetExpires = null;
+        await user.save({ validateBeforeSave: false });
+
+        if (!verified) {
+            return res.status(401).json({ success: false, message: 'Session could not be verified. Please log in again.' });
+        }
+        if (user.role !== 'admin' && !user.isVerified) {
+            return res.status(403).json({
+                success: false,
+                message: 'Your account has been suspended by admin. Please contact support.',
+                isRevoked: true
+            });
+        }
+
+        return res.json({ success: true, token: user.getSignedJwtToken('12h') });
+    } catch (error) {
+        console.error('Session exchange error:', error);
+        res.status(500).json({ success: false, message: 'Could not start a secure session. Please try again.' });
+    }
+});
+
 // @route   POST /api/auth/google
 // @desc    Login with a Google ID token or OAuth access token
 // @access  Public

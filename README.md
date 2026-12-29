@@ -18,32 +18,10 @@ If you see *"Cannot reach the server"*, run `npm run dev` in the `backend` folde
 
 ## Servers
 
-- Backend: same-origin `/api` (hosting layer reverse proxy ke through backend par jata hai)
+- Backend: https://compact-lime-dogfish-44.hostingersite.com/api
 - Frontend: https://adeebtechhub.online
 
-## Portal / Report Links
 
-### Student staff academic report link
-
-StudentsManagement.jsx:648 - https://adeebtechhub.online${response.data.path}
-
-### Intern staff academic report link
-
-InternsManagement.jsx:553 - https://adeebtechhub.online${response.data.path}
-
-## Registration Reminder Links
-
-New register may jo msg hai usme reminder ke liye course select karna hota hai.
-
-All message links updated. The remaining one in server.js:82 is a CORS config origin, not a user-facing link — that's fine to keep.
-
-Files updated:
-
-- StudentsManagement.jsx — 3 portal links replaced
-- InternsManagement.jsx — 6 portal links replaced
-- FeeVerification.jsx — 6 portal links replaced
-
-All now point to https://adeebtechhub.online/.
 
 ## Forgot password / reset email
 

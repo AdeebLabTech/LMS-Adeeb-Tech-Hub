@@ -14,10 +14,11 @@ test('REST, uploads and sockets use the same backend in dev, preview and product
             assert.equal(result.uploads, 'http://localhost:5000');
             assert.equal(result.api, dev ? '/api' : 'http://localhost:5000/api');
         } else {
-            // Production: same-origin only — no external backend host.
-            assert.equal(result.api, '/api');
-            assert.equal(result.uploads, result.socket);
-            assert.ok(!/^https?:\/\//.test(result.uploads), 'uploads must stay same-origin');
+            // Production: the backend is a separate host, so REST, uploads and
+            // sockets all target it (the backend's CORS list allows this origin).
+            assert.equal(result.api, 'https://compact-lime-dogfish-44.hostingersite.com/api');
+            assert.equal(result.uploads, 'https://compact-lime-dogfish-44.hostingersite.com');
+            assert.equal(result.socket, result.uploads);
         }
     }
 });

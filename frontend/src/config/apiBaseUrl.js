@@ -1,15 +1,19 @@
 /**
- * Canonical live backend: same-origin only. /api must be served by the
- * hosting layer (reverse proxy). No external backend origin is hardcoded —
- * keep API, socket and upload traffic on this deployment.
+ * Canonical backend for REST, sockets and uploads.
+ *
+ * Local dev: Vite proxies /api → http://localhost:5000.
+ * Production: the API lives on its own host, so the frontend points there
+ * directly (cross-origin; the backend's CORS list allows adeebtechhub.online).
+ *
+ * Keep this in sync with frontend/.env(.production) VITE_API_URL.
  */
-export const PRODUCTION_API = '/api';
+export const PRODUCTION_API = 'https://compact-lime-dogfish-44.hostingersite.com/api';
 
 const isLocalHost = (host) => host === 'localhost' || host === '127.0.0.1';
 
 /**
  * Localhost / dev: Vite proxy (/api) in dev mode, direct http://localhost:5000/api in prod builds.
- * Production: same-origin /api.
+ * Production: the deployed backend origin.
  */
 export const getApiBaseUrl = () => {
     if (typeof window !== 'undefined') {
