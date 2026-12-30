@@ -45,6 +45,7 @@ import {
     nowISO,
     str,
 } from './_client';
+import { notifyRooms, broadcast } from './_notify';
 
 // ---------------------------------------------------------------------------
 // Access-control middleware (backend/middleware/auth.js + screenAccess.js)
@@ -577,7 +578,9 @@ export const feeAPI = {
 
         await saveFee(fee);
 
-        // (io.emit('fee_submitted') — socket, skipped client-side)
+        // Admin Fee Verification screen ko live refresh (old route side-effect).
+        broadcast('fee_submitted', {});
+
         return ok({ success: true, fee });
     },
 
@@ -690,7 +693,27 @@ export const feeAPI = {
 
         await saveFee(fee);
 
-        // (socket + web-push "Fee Payment Verified" notification — skipped)
+        // Student ko toast + fee refresh (old route side-effects).
+        try {
+            const { data: courseRows } = await supabase
+                .from('courses')
+                .select('title')
+                .eq('_id', str(fee.course))
+                .limit(1);
+            const courseName = courseRows?.[0]?.title || 'your course';
+            const instNumber = (fee.installments || []).findIndex(
+                (i) => String(i._id) === String(installmentId)
+            ) + 1;
+            const studentId = str(fee.user);
+            notifyRooms('new_browser_notification', [studentId], {
+                title: 'Fee Payment Verified ✅',
+                message: `Installment #${instNumber} for "${courseName}" (PKR ${Number(installment.amount || 0).toLocaleString()}) has been verified.`,
+                url: '/student/fees',
+            });
+            notifyRooms('fee_updated', [studentId], {});
+        } catch (err) {
+            console.warn('fee notification failed:', err);
+        }
 
         return ok({ success: true, fee, message: 'Payment verified successfully' });
     },
@@ -739,7 +762,18 @@ export const feeAPI = {
             }
         }
 
-        // (socket "Payment Rejected" notification — skipped)
+        // Student ko toast + fee refresh (old route side-effects).
+        try {
+            const studentId = str(fee.user);
+            notifyRooms('fee_updated', [studentId], {});
+            notifyRooms('new_browser_notification', [studentId], {
+                title: 'Payment Rejected ❌',
+                message: `Your payment was rejected. Please re-upload.`,
+                url: '/student/fees',
+            });
+        } catch (err) {
+            console.warn('fee notification failed:', err);
+        }
 
         return ok({
             success: true,

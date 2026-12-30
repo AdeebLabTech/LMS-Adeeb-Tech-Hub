@@ -1,0 +1,9 @@
+{
+  "name": "adeeb-letters",
+  "version": "1.0.0",
+  "description": "Merged Adeeb letters generator: letter-head, internship-offer-letter, job-offer-letter, techer-experience-letter with shared header/footer/signature data",
+  "main": "server.js",
+  "scripts": { "start": "node server.js", "dev": "node server.js" },
+  "license": "MIT",
+  "dependencies": { "express": "^4.19.2" }
+}

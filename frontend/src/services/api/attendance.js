@@ -24,6 +24,7 @@
 
 import { supabase } from '../../utils/supabase';
 import { ok, fail, requireUser, newId, nowISO, str } from './_client';
+import { notifyRooms, notifyUsers } from './_notify';
 
 // ---------------------------------------------------------------------------
 // Roles (backend/middleware/auth.js authorize())
@@ -428,7 +429,35 @@ export const attendanceAPI = {
             .upsert(attendance, { onConflict: '_id' });
         if (upErr) throw fail(upErr.message || 'Database request failed', upErr.status || 400, { code: upErr.code });
 
-        // (socket + web-push notifications skipped — not available client-side)
+        // Har student ko toast + attendance refresh event (old route side-effects).
+        try {
+            const { data: courseRows } = await supabase
+                .from('courses')
+                .select('title')
+                .eq('_id', str(courseId))
+                .limit(1);
+            const cTitle = courseRows?.[0]?.title || 'Course';
+            const displayDate = new Date(attendanceDate).toLocaleDateString('en-US', {
+                month: 'short', day: 'numeric', year: 'numeric',
+            });
+            for (const record of records || []) {
+                const studentId = String(record?.userId ?? '');
+                if (!studentId || pausedUserIds.has(studentId)) continue;
+                notifyRooms('new_browser_notification', [studentId], {
+                    title: 'Attendance Marked',
+                    message: `Your attendance for "${cTitle}" on ${displayDate} is marked as ${record.status}.`,
+                    url: '/student/attendance',
+                });
+                notifyRooms('attendance_updated', [studentId], {
+                    courseId: str(courseId),
+                    date: attendanceDate.toISOString(),
+                    status: record.status || '',
+                });
+            }
+        } catch (err) {
+            console.warn('attendance notification failed:', err);
+        }
+
         return ok({ success: true, attendance });
     },
 
@@ -890,7 +919,26 @@ export const dailyTaskAPI = {
             if (insErr) throw fail(insErr.message || 'Database request failed', insErr.status || 400, { code: insErr.code });
         }
 
-        // (teacher socket + push notifications skipped — server-only concern)
+        // Teachers ko real-time 'new_daily_task' (old route side-effect).
+        try {
+            const { data: cRows } = await supabase
+                .from('courses')
+                .select('title, teachers')
+                .eq('_id', str(courseId))
+                .limit(1);
+            const teacherIds = (cRows?.[0]?.teachers || []).map((t) => (t && t._id) || t);
+            if (teacherIds.length) {
+                notifyRooms('new_daily_task', teacherIds, {
+                    studentName: user.name || '',
+                    courseTitle: cRows[0].title || 'Course',
+                    courseId: str(courseId),
+                    taskId: String(task._id),
+                });
+            }
+        } catch (err) {
+            console.warn('daily task notification failed:', err);
+        }
+
         return ok({ success: true, data: task }, taskId ? 200 : 201);
     },
 
@@ -941,7 +989,21 @@ export const dailyTaskAPI = {
         task.status = status || 'graded';
         await saveTask(task);
 
-        // (push / persistent / socket notifications skipped — server-only)
+        // Student ko bell row + toast (old route side-effects).
+        const wTitle = task.status === 'rejected' ? 'Work Log Rejected ❌' : 'Work Log Graded ✅';
+        const wMessage = task.status === 'rejected'
+            ? `Your work log has been rejected. Feedback: ${feedback || 'Please review.'}`
+            : `Your work log has been graded. Marks: ${marks}/10`;
+        await notifyUsers(
+            [{
+                user: str(task.user),
+                title: wTitle,
+                message: wMessage,
+                type: 'graded',
+            }],
+            { url: '/student/notebook' }
+        );
+
         return ok({ success: true, data: task });
     },
 

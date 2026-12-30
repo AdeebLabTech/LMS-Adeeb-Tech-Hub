@@ -103,9 +103,15 @@ const generateInstallments = async (io) => {
 
                 // Generate new installment if 25 days have passed since last due date (5 days before next due date)
                 if (daysSinceLastDue >= 25) {
-                    // Parse course fee (handle string like "5000" or "Coming Soon")
+                    // Amount = same as the last challan the student actually pays
+                    // (monthly plans can be negotiated below/above the course
+                    // price). Fall back to the course fee, then first installment.
                     let courseFee = 0;
-                    if (fee.course.fee) {
+                    if (lastInstallment.amount > 0) {
+                        courseFee = lastInstallment.amount;
+                    }
+
+                    if (courseFee === 0 && fee.course.fee) {
                         const parsedFee = parseInt(fee.course.fee.toString().replace(/[^0-9]/g, ''));
                         if (!isNaN(parsedFee) && parsedFee > 0) {
                             courseFee = parsedFee;
@@ -188,23 +194,59 @@ const updateEnrollmentStatus = async () => {
 
     try {
         const fees = await Fee.find({}).populate('course');
+        // Batch-load once — per-fee findOne calls made this phase ~350
+        // sequential round-trips (slow + fragile on flaky networks).
+        const [enrollments, certificates] = await Promise.all([
+            Enrollment.find({}),
+            Certificate.find({})
+        ]);
+        const enrollmentBy = new Map(enrollments.map(e => [`${e.user}|${e.course}`, e]));
+        const certificateBy = new Map(certificates.map(c => [`${c.user}|${c.course}`, c]));
         let updatedCount = 0;
 
         for (const fee of fees) {
             try {
+                const courseKey = fee.course?._id || fee.course;
                 // Find the enrollment for this fee
-                const enrollment = await Enrollment.findOne({
-                    user: fee.user,
-                    course: fee.course?._id || fee.course
-                });
+                const enrollment = enrollmentBy.get(`${fee.user}|${courseKey}`);
 
                 if (!enrollment) continue;
 
+                // ── Mirror fees.installments → enrollments.installments ──
+                // The generator only appends to the Fee document, so without
+                // this the enrollment copy (dashboards, certificate counts,
+                // index-based verify/reject sync) drifts out of date. Fees is
+                // the source of truth — every payment write path updates it first.
+                // Runs BEFORE the certificate gate so completed enrollments
+                // stay in sync too.
+                let mirrorChanged = false;
+                const mirrored = fee.installments.map((inst, idx) => ({
+                    installmentNumber: idx + 1,
+                    amount: inst.amount,
+                    dueDate: inst.dueDate,
+                    status: inst.status === 'verified' ? 'verified'
+                        : inst.status === 'overdue' ? 'overdue'
+                        : 'pending',
+                    paymentProof: inst.receiptUrl || null
+                }));
+                const current = Array.isArray(enrollment.installments) ? enrollment.installments : [];
+                const mirrorInSync = current.length === mirrored.length
+                    && mirrored.every((m, idx) => {
+                        const cur = current[idx];
+                        return cur
+                            && new Date(cur.dueDate).getTime() === new Date(m.dueDate).getTime()
+                            && Number(cur.amount) === Number(m.amount)
+                            && cur.status === m.status
+                            && (cur.paymentProof || null) === (m.paymentProof || null)
+                            && Number(cur.installmentNumber) === Number(m.installmentNumber);
+                    });
+                if (!mirrorInSync) {
+                    enrollment.installments = mirrored;
+                    mirrorChanged = true;
+                }
+
                 // Check if user has certificate
-                const hasCertificate = await Certificate.findOne({
-                    user: fee.user,
-                    course: fee.course?._id || fee.course
-                });
+                const hasCertificate = certificateBy.get(`${fee.user}|${courseKey}`);
 
                 if (hasCertificate) {
                     // Certificate released (passoutDate aa gaya / khali hai) tab hi
@@ -217,6 +259,11 @@ const updateEnrollmentStatus = async () => {
                             enrollment.isActive = false;
                             await enrollment.save();
                             updatedCount++;
+                            mirrorChanged = false; // persisted with save above
+                        } else if (mirrorChanged) {
+                            await enrollment.save();
+                            updatedCount++;
+                            mirrorChanged = false;
                         }
                         continue;
                     }
@@ -227,24 +274,22 @@ const updateEnrollmentStatus = async () => {
                         enrollment.completedAt = null;
                         await enrollment.save();
                         updatedCount++;
+                        mirrorChanged = false; // persisted with save above
                     }
                     // fall through — niche wala normal fee/isActive logic chalta rahega
                 }
 
-                // Check first installment
-                const firstInstallment = fee.installments[0];
-                const isFirstVerified = firstInstallment && firstInstallment.status === 'verified';
-
-                if (!isFirstVerified) {
-                    // First not verified = not active
-                    enrollment.isActive = false;
-                    await enrollment.save();
-                    continue;
-                }
-
-                // Check if any pending installment is overdue (more than 7 days past due)
+                // Flip every past-due unpaid installment to 'overdue' — even
+                // when the FIRST installment is still unpaid (those students
+                // are not active, but their challan is still past due and the
+                // admin UI should not show a stale 'pending').
+                // Scan ALL installments: breaking at the first past-due one
+                // leaves later past-due months stuck at 'pending' forever,
+                // which blocks the generation gate (last must not be pending)
+                // and stops the monthly chain.
                 const now = moment().tz('Asia/Karachi');
                 let hasOverdue = false;
+                let feeStatusChanged = false;
 
                 for (const inst of fee.installments) {
                     // Lock if ANY installment is not verified and past its due date.
@@ -257,20 +302,31 @@ const updateEnrollmentStatus = async () => {
                             // Update status to 'overdue' only if it's currently 'pending' or 'rejected'
                             if (inst.status === 'pending' || inst.status === 'rejected') {
                                 inst.status = 'overdue';
+                                feeStatusChanged = true;
                             }
-                            break;
                         }
                     }
                 }
 
+                // First installment not verified = never active
+                const firstInstallment = fee.installments[0];
+                const isFirstVerified = firstInstallment && firstInstallment.status === 'verified';
+
                 // Update enrollment status
                 const newIsActive = isFirstVerified && !hasOverdue;
-
-                if (enrollment.isActive !== newIsActive) {
+                const enrollmentDirty = mirrorChanged || enrollment.isActive !== newIsActive;
+                if (enrollmentDirty) {
                     enrollment.isActive = newIsActive;
-                    await enrollment.save();
+                }
+
+                if (feeStatusChanged) {
                     await fee.save(); // Save overdue status changes
+                }
+                if (enrollmentDirty) {
+                    await enrollment.save();
                     updatedCount++;
+                }
+                if (feeStatusChanged || mirrorChanged) {
                     console.log(`📝 Updated ${enrollment.user} for course ${fee.course?.title} - isActive: ${newIsActive}`);
                 }
             } catch (err) {

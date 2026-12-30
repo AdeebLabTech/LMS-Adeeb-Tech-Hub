@@ -359,7 +359,13 @@ function App() {
     <MotionConfig reducedMotion="user">
       <Router>
         <NetworkStatus />
-        <Toaster position="top-right" reverseOrder={false} />
+        {/* zIndex 10050 — loaders/banners z-9999/10000 par hote hain, toast
+            unke peeche chhup na jaye */}
+        <Toaster
+          position="top-right"
+          reverseOrder={false}
+          containerStyle={{ zIndex: 10050 }}
+        />
         <QuizChallengeNotification />
         <InAppNotification />
         <Suspense fallback={<PageLoader />}>

@@ -163,6 +163,51 @@ io.on('connection', (socket) => {
         socket.join(String(roomId));
     });
 
+    // The frontend service layer now writes to Supabase directly (the old
+    // Express routes never run), so client-side actions re-emit their
+    // notification side-effects here. Only joined sockets may relay, events
+    // are whitelisted/sanitised, and each socket is rate-limited.
+    const relayWindow = { start: Date.now(), count: 0 };
+    const RELAY_EVENTS = new Set([
+        'new_browser_notification', 'new_assignment', 'new_submission',
+        'new_daily_task', 'new_test_submission', 'attendance_updated',
+        'fee_updated', 'fee_submitted', 'data_changed',
+        'quiz_challenge', 'quiz_challenge_closed',
+    ]);
+    socket.on('client_notification', (msg) => {
+        try {
+            if (!socket.userId) return; // must join_chat first
+            const now = Date.now();
+            if (now - relayWindow.start > 60000) {
+                relayWindow.start = now;
+                relayWindow.count = 0;
+            }
+            if (++relayWindow.count > 200) return;
+
+            if (!msg || typeof msg !== 'object') return;
+            const event = RELAY_EVENTS.has(msg.event) ? msg.event : 'new_browser_notification';
+
+            const payload = {};
+            if (msg.payload && typeof msg.payload === 'object') {
+                for (const [k, v] of Object.entries(msg.payload)) {
+                    if (typeof v === 'string') payload[k] = v.slice(0, 500);
+                }
+            }
+
+            const rooms = Array.isArray(msg.rooms) ? msg.rooms.slice(0, 200) : [];
+            for (const room of rooms) {
+                const id = String(room || '');
+                if (id === '*') {
+                    io.emit(event, payload);
+                } else if (/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
+                    io.to(id).emit(event, payload);
+                }
+            }
+        } catch (error) {
+            console.error('client_notification relay failed:', error);
+        }
+    });
+
     socket.on('heartbeat', async (userId) => {
         try {
             const User = require('./models/User');

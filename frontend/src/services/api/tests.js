@@ -25,9 +25,9 @@
  *   - test question sanitizing/auto-grade, quiz scoring/leaderboard/open rooms
  *   - Admin "Project List" intern-project status transitions
  *
- * NOT reproducible from the browser (silently skipped, old server only):
- *   - socket.io emits and web-push (`sendPushNotification`), plus the
- *     `UserNotification` rows the old routes wrote alongside them
+ * Notification side-effects (socket events + `usernotifications` rows) are
+ * restored via ./_notify.js — only web-push still needs the server (VAPID
+ * private key).
  */
 
 import { supabase } from '../../utils/supabase';
@@ -40,6 +40,7 @@ import {
     newId,
     nowISO,
 } from './_client';
+import { notifyUsers, notifyRooms, broadcast } from './_notify';
 
 // ---------------------------------------------------------------------------
 // Shared helpers
@@ -483,8 +484,24 @@ async function createAssignment(data = {}) {
     const ref = await resolveInternProjectRef(internProjectRef, title);
     if (ref) await transitionInternProjectStatus(ref, ['waiting'], 'processing');
 
-    // NOTE: old route also emitted socket events + push/persistent
-    // notifications here — browser cannot send those (see header).
+    // Old route ke side-effects: bell rows + socket 'new_assignment' (push
+    // still needs the server's VAPID key — out of scope here).
+    await notifyUsers(
+        assignedUsers.map((userId) => ({
+            user: userId,
+            title: 'New Assignment 📝',
+            message: `A new assignment "${title}" has been posted in your course.`,
+            type: 'assignment_assigned',
+        })),
+        {
+            event: 'new_assignment',
+            payload: {
+                courseId: String(courseId),
+                assignmentId: String(assignment._id),
+                title,
+            },
+        }
+    );
 
     return ok({ success: true, assignment }, 201);
 }
@@ -618,7 +635,22 @@ async function submitAssignment(id, formData) {
         if (ref) await transitionInternProjectStatus(ref, ['waiting', 'processing'], 'pending');
     }
 
-    // NOTE: socket 'new_submission' + push notifications skipped (see header).
+    // Teachers ko real-time 'new_submission' (old route side-effect).
+    const courseRows = await fetchRows(
+        supabase.from('courses').select('teachers').eq('_id', assignment.course).limit(1)
+    );
+    const teacherIds = (courseRows[0]?.teachers || []).map((t) => (t && t._id) || t);
+    if (teacherIds.length) {
+        notifyRooms('new_submission', teacherIds, {
+            type: 'assignment_submission',
+            courseId: String(assignment.course),
+            assignmentId: String(id),
+            assignmentTitle: assignment.title,
+            studentId: user._id,
+            studentName: user.name || '',
+        });
+    }
+
     return ok({ success: true, message });
 }
 
@@ -669,7 +701,24 @@ async function gradeAssignment(assignmentId, submissionId, marks, feedback, stat
         }
     }
 
-    // NOTE: socket + push + UserNotification rows skipped (see header).
+    // Student ko bell row + toast (old route side-effects).
+    const gradedUserId = (submission.user && submission.user._id) || submission.user;
+    if (gradedUserId) {
+        const nTitle = status === 'rejected' ? 'Assignment Rejected' : 'Assignment Graded';
+        const nMessage = status === 'rejected'
+            ? `Your submission for "${assignment.title}" has been rejected. Feedback: ${feedback || ''}`
+            : `Your submission for "${assignment.title}" has been graded. Marks: ${marks}/${assignment.totalMarks}`;
+        await notifyUsers(
+            [{
+                user: String(gradedUserId),
+                title: nTitle,
+                message: nMessage,
+                type: 'graded',
+            }],
+            { url: '/student/assignments' }
+        );
+    }
+
     return ok({ success: true, assignment: updated[0] });
 }
 
@@ -714,7 +763,32 @@ async function updateAssignment(id, data = {}) {
         supabase.from('assignments').update(payload).eq('_id', id).select()
     );
 
-    // NOTE: due-date-change notifications skipped (see header).
+    // Due date badli → assigned users ko bell row + toast (old route).
+    const newDue = updated[0]?.dueDate ? new Date(updated[0].dueDate).toISOString() : null;
+    const oldDue = existing.dueDate ? new Date(existing.dueDate).toISOString() : null;
+    if (payload.dueDate && newDue && newDue !== oldDue) {
+        let targets = (updated[0].assignedUsers && updated[0].assignedUsers.length)
+            ? updated[0].assignedUsers
+            : (existing.assignedUsers || []);
+        if (!targets.length) {
+            const enrollments = await fetchRows(
+                supabase.from('enrollments').select('user').eq('course', existing.course)
+            );
+            targets = enrollments.map((e) => e.user);
+        }
+        const notificationTitle = 'Assignment Updated 📝';
+        const notificationMessage = `The assignment "${updated[0].title}" has been updated. New due date: ${new Date(newDue).toLocaleDateString()}.`;
+        await notifyUsers(
+            targets.map((userId) => ({
+                user: userId,
+                title: notificationTitle,
+                message: notificationMessage,
+                type: 'assignment_updated',
+            })),
+            { url: '/student/assignments' }
+        );
+    }
+
     return ok({ success: true, assignment: updated[0] });
 }
 
@@ -1013,7 +1087,26 @@ async function createTest(data = {}) {
 
     const created = await mutate(supabase.from('tests').insert(row).select());
 
-    // NOTE: push + socket notifications to target users skipped (see header).
+    // Target users ko bell row + toast (old route side-effects).
+    let targets = Array.isArray(assignedUsers) ? assignedUsers : [];
+    if (!targets.length && (assignTo || 'all') === 'all') {
+        const enrollments = await fetchRows(
+            supabase.from('enrollments').select('user').eq('course', courseId)
+        );
+        targets = enrollments.map((e) => e.user);
+    }
+    if (targets.length) {
+        await notifyUsers(
+            targets.map((userId) => ({
+                user: userId,
+                title: 'New Test Assigned 📝',
+                message: `A new test "${title}" has been assigned to you.`,
+                type: 'test_assigned',
+            })),
+            { url: '/student/tests' }
+        );
+    }
+
     return ok({ success: true, test: created[0] }, 201);
 }
 
@@ -1071,7 +1164,21 @@ async function submitTest(id, answers) {
             .select()
     );
 
-    // NOTE: socket 'new_test_submission' + push to teachers skipped (header).
+    // Teachers ko real-time 'new_test_submission' (old route side-effect).
+    const testCourseRows = await fetchRows(
+        supabase.from('courses').select('teachers').eq('_id', test.course).limit(1)
+    );
+    const testTeacherIds = (testCourseRows[0]?.teachers || []).map((t) => (t && t._id) || t);
+    if (testTeacherIds.length) {
+        notifyRooms('new_test_submission', testTeacherIds, {
+            testId: String(id),
+            testTitle: test.title,
+            studentId: user._id,
+            studentName: user.name || '',
+            score,
+            totalMarks: totalPossibleScore,
+        });
+    }
 
     return ok({
         success: true,
@@ -1134,13 +1241,32 @@ async function deleteTest(id) {
     const user = requireUser();
     requireRole(user, 'teacher', 'admin');
 
-    await fetchOne(
-        supabase.from('tests').select('_id').eq('_id', id).limit(1),
+    const existing = await fetchOne(
+        supabase.from('tests').select('_id, title, course, assignTo, assignedUsers').eq('_id', id).limit(1),
         'Test not found'
     );
     await mutate(supabase.from('tests').delete().eq('_id', id));
 
-    // NOTE: deletion notifications skipped (see header).
+    // Target users ko bell row + toast (old route side-effects).
+    let targets = Array.isArray(existing.assignedUsers) ? existing.assignedUsers : [];
+    if (!targets.length && (existing.assignTo || 'all') === 'all') {
+        const enrollments = await fetchRows(
+            supabase.from('enrollments').select('user').eq('course', existing.course)
+        );
+        targets = enrollments.map((e) => e.user);
+    }
+    if (targets.length) {
+        await notifyUsers(
+            targets.map((userId) => ({
+                user: userId,
+                title: 'Test Removed',
+                message: `The test "${existing.title}" has been removed.`,
+                type: 'test_deleted',
+            })),
+            { url: '/student/tests' }
+        );
+    }
+
     return ok({ success: true, message: 'Test deleted' });
 }
 
@@ -1380,8 +1506,16 @@ async function createQuizGame(testId, mode) {
 
     const created = await mutate(supabase.from('quizgames').insert(row).select());
 
-    // NOTE: solo practice sends no notifications; the duel branch's socket
-    // 'quiz_challenge' + push notifications are skipped (see header).
+    // Solo practice sends no notification; duel → sab ko challenge toast
+    // (old route side-effect). hostId se sender apna challenge ignore karega.
+    if (!isSolo) {
+        broadcast('quiz_challenge', {
+            gameId: String(created[0]._id),
+            hostId: user._id,
+            hostName: me.name || '',
+            testTitle: test.title,
+        });
+    }
 
     return ok({ success: true, data: presentGame(created[0], user._id) }, 201);
 }
@@ -1427,8 +1561,9 @@ async function joinQuizGame(gameId) {
             .select()
     );
 
-    // NOTE: socket room events ('quiz_game_started' / 'quiz_game_joined' /
-    // 'quiz_challenge_closed') skipped — the UI polls GET /:id instead.
+    // Challenge toasts dismiss karo jab koi opponent join kar le (old route).
+    broadcast('quiz_challenge_closed', { gameId: String(gameId) });
+
     return ok({ success: true, data: presentGame(updated[0], user._id) });
 }
 

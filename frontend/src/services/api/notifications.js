@@ -22,6 +22,7 @@ import {
     newId,
     nowISO,
 } from './_client';
+import { broadcast } from './_notify';
 
 // ---------------------------------------------------------------------------
 // Shared helpers
@@ -263,9 +264,14 @@ async function create(data = {}) {
     const { data: created, error } = await supabase.from('notifications').insert(row).select();
     if (error) throw fail(error.message || 'Database request failed', error.status || 400, { code: error.code });
 
-    // NOTE: the old route also fired web-push (sendToAll / sendToRole) here.
-    // That needs server-side VAPID secrets and cannot run in the browser; the
-    // row itself is created exactly as before.
+    // Sab connected clients ko real-time announcement toast (old route ki
+    // web-push ke bajaye in-app delivery). Web-push still needs the server.
+    broadcast('new_browser_notification', {
+        title: row.title || 'Announcement 📢',
+        message: String(message).replace(/<[^>]*>/g, '').slice(0, 400),
+        type: 'announcement',
+        url: '',
+    });
 
     return ok({ success: true, data: (created || [])[0] }, 201);
 }

@@ -1,0 +1,4 @@
+.tabs { display:flex; flex-wrap:wrap; gap:8px; padding:12px 20px; background:#e8eef4; }
+.tab-btn { padding:10px 16px; border:1.5px solid #bcccdc; background:#fff; border-radius:9px; cursor:pointer; font-size:15px; font-weight:700; color:#33475b; }
+.tab-btn.active { background:#f5820b; border-color:#f5820b; color:#fff; }
+@media print { .tabs { display:none; } }

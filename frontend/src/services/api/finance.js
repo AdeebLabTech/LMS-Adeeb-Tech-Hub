@@ -42,6 +42,7 @@ import {
     nowISO,
     str,
 } from './_client';
+import { notifyRooms } from './_notify';
 
 // ---------------------------------------------------------------------------
 // Access-control helpers (backend/middleware/auth.js + screenAccess.js)
@@ -373,7 +374,13 @@ async function notifyAssignedTeachersOfDateChange(project) {
     } catch (err) {
         console.error('Error creating project update notification:', err);
     }
-    // Server-only push notification & socket.io emit intentionally omitted.
+    // Real-time toast (old server route ke socket emit ki jagah).
+    notifyRooms('new_browser_notification', rows.map((r) => r.user), {
+        title,
+        message,
+        type: 'project_updated',
+        url: '/teacher/projects',
+    });
 }
 
 function validateEntryPayload(payload, { partial = false } = {}) {

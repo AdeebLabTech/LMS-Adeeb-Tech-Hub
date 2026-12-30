@@ -18,7 +18,7 @@ If you see *"Cannot reach the server"*, run `npm run dev` in the `backend` folde
 
 ## Servers
 
-- Backend: https://compact-lime-dogfish-44.hostingersite.com/api
+- Backend: https://compact-lime-dogfish-44.hostingersite.com
 - Frontend: https://adeebtechhub.online
 
 

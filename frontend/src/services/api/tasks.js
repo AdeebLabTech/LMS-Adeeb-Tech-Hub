@@ -34,6 +34,7 @@ import {
     nowISO,
     str,
 } from './_client';
+import { notifyRooms } from './_notify';
 
 // ---------------------------------------------------------------------------
 // Constants & small helpers
@@ -353,7 +354,7 @@ async function populateTasks(tasks, opts = {}) {
     return tasks;
 }
 
-/** Insert one or more rows into `usernotifications` (best-effort, matching server side effects). */
+/** Insert one or more rows into `usernotifications` + real-time socket event. */
 async function createNotifications(entries) {
     const now = nowISO();
     const rows = (entries || []).filter((e) => e?.user).map((e) => ({
@@ -375,6 +376,12 @@ async function createNotifications(entries) {
     } catch (err) {
         console.warn('Failed to write usernotifications:', err);
     }
+    // Real-time toast (old server route ke socket emit ki jagah).
+    notifyRooms('new_browser_notification', rows.map((r) => r.user), {
+        title: rows[0].title,
+        message: rows[0].message,
+        type: rows[0].type,
+    });
 }
 
 /** Parse FormData or plain object payload for create/update. */
