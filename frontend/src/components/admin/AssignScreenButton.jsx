@@ -13,6 +13,7 @@ const ASSIGNABLE_SCREENS = {
     'intern_management': 'Intern Management',
     'fee_verification': 'Fee Verification',
     'certificate_management': 'Certificate Management',
+    'letter_pad': 'Later Paid',
     'notification_management': 'Notification Management',
     'expense_management': 'Expense Management',
     'project_management': 'Project Management',

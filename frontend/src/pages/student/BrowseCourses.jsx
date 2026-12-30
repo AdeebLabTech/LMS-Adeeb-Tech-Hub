@@ -3,7 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { useSelector } from 'react-redux';
 import {
-    Search, BookOpen, Users, Star, Clock, CheckCircle, Calendar, Award, AlertCircle, Upload, Trash2, Filter, Eye, Heart
+    Search, BookOpen, Users, Star, Clock, CheckCircle, Calendar, Award, AlertCircle, Upload, Trash2, Filter, Eye, Heart, Download
 } from 'lucide-react';
 import Badge from '../../components/ui/Badge';
 import Modal from '../../components/ui/Modal';
@@ -38,6 +38,8 @@ const BrowseCourses = () => {
     const [courses, setCourses] = useState([]);
     const [myEnrollments, setMyEnrollments] = useState([]);
     const [myCertificates, setMyCertificates] = useState([]);
+    // Includes certificates whose passoutDate has not arrived yet (offer letters).
+    const [myAllCertificates, setMyAllCertificates] = useState([]);
     const [likedCourses, setLikedCourses] = useState({});
     const [lastViewAt, setLastViewAt] = useState({});
 
@@ -66,6 +68,7 @@ const BrowseCourses = () => {
             const rawEnrollments = enrollmentsRes.data.data || [];
             const allAssignments = assignRes.data.assignments || [];
             setMyCertificates(certRes.data.certificates || []);
+            setMyAllCertificates(certRes.data.allCertificates || certRes.data.certificates || []);
             setCourses(courses);
 
             // Enrich completed enrollments with dynamic grades (same as MarksSheet)
@@ -416,6 +419,11 @@ const BrowseCourses = () => {
                     const status = getEnrollmentStatus(courseIdStr);
                     const enrollment = myEnrollments.find(e => String(e.course?._id) === courseIdStr);
                     const certificate = myCertificates.find(c => String(c.course?._id) === courseIdStr || String(c.course) === courseIdStr);
+                    // Any certificate row (even one still waiting for its passout date) so an
+                    // assigned offer letter can be downloaded straight away.
+                    const anyCertificate = myAllCertificates.find(c => String(c.course?._id) === courseIdStr || String(c.course) === courseIdStr);
+                    const canDownloadCertificate = !!anyCertificate?.certificateLink &&
+                        (anyCertificate?.released || anyCertificate?.template === 'internship-offer-letter');
 
                     return (
                         <motion.div
@@ -602,12 +610,27 @@ const BrowseCourses = () => {
                                         </div>
                                     )}
                                     {status === 'enrolled' && (
-                                        <button
-                                            onClick={() => handleViewCourse(course)}
-                                            className="flex-1 sm:flex-none min-w-[120px] px-4 py-2.5 sm:py-2 bg-white dark:bg-gray-900 border border-gray-900 dark:border-gray-600 text-gray-900 dark:text-white hover:bg-gray-900 hover:text-white rounded-lg sm:rounded-xl font-bold text-sm transition-all duration-300 shadow-sm"
-                                        >
-                                            View Course
-                                        </button>
+                                        <div className="flex w-full sm:w-auto gap-2">
+                                            {canDownloadCertificate && (
+                                                <a
+                                                    href={getDownloadLink(anyCertificate.certificateLink)}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    download
+                                                    title="Download assigned letter"
+                                                    className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2.5 sm:py-2 bg-primary text-white rounded-lg font-bold text-sm hover:bg-purple-700 transition-all whitespace-nowrap"
+                                                >
+                                                    <Download className="w-4 h-4" />
+                                                    Download
+                                                </a>
+                                            )}
+                                            <button
+                                                onClick={() => handleViewCourse(course)}
+                                                className="flex-1 sm:flex-none min-w-[120px] px-4 py-2.5 sm:py-2 bg-white dark:bg-gray-900 border border-gray-900 dark:border-gray-600 text-gray-900 dark:text-white hover:bg-gray-900 hover:text-white rounded-lg sm:rounded-xl font-bold text-sm transition-all duration-300 shadow-sm"
+                                            >
+                                                View Course
+                                            </button>
+                                        </div>
                                     )}
                                     {status === 'suspended' && (
                                         <button
@@ -622,6 +645,8 @@ const BrowseCourses = () => {
                                             {certificate?.certificateLink ? (
                                                 <a
                                                     href={getDownloadLink(certificate.certificateLink)}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
                                                     download
                                                     className="w-full sm:w-auto text-center px-3 py-2.5 sm:py-2 bg-primary text-white rounded-lg font-medium text-sm hover:bg-purple-700 transition-all"
                                                 >

@@ -302,6 +302,47 @@ function gradeFromPercentage(pct) {
 }
 
 // ---------------------------------------------------------------------------
+// Schema-tolerant writes
+// ---------------------------------------------------------------------------
+
+/**
+ * Run a Supabase insert/update, dropping optional columns the database has
+ * not been migrated for yet (`type` / `template` → migrations 0003 / 0004).
+ *
+ * Keeps certificate issuing alive on a stale schema instead of failing with
+ * PGRST204 "Could not find the 'x' column ... in the schema cache".
+ *
+ * @param {(payload: object) => PromiseLike<{data: any, error: any}>} runFn
+ * @param {object} payload          row / patch to write
+ * @param {string[]} optionalKeys   columns that may be missing from the schema
+ * @param {string} message          error message when the write really failed
+ * @returns {Promise<any>}          the written row(s)
+ */
+async function writeTolerant(runFn, payload, optionalKeys, message) {
+    let current = payload;
+    for (let attempt = 0; attempt < 2; attempt++) {
+        const { data, error } = await runFn(current);
+        if (!error) return data;
+
+        const text = `${error.message || ''} ${error.details || ''} ${error.hint || ''}`.toLowerCase();
+        const missing = optionalKeys.filter((key) => text.includes(key));
+        const schemaIssue = error.code === 'PGRST204' || /column|schema cache/.test(text);
+
+        if (attempt === 0 && schemaIssue && missing.length) {
+            current = { ...current };
+            missing.forEach((key) => delete current[key]);
+            continue;
+        }
+
+        throw fail(message, error.status || 400, {
+            code: error.code,
+            details: error.details,
+            hint: error.hint,
+        });
+    }
+}
+
+// ---------------------------------------------------------------------------
 // certificateAPI
 // ---------------------------------------------------------------------------
 
@@ -372,8 +413,16 @@ export const certificateAPI = {
             }
         }
 
-        const visibleCertificates = list.filter((cert) => isPassoutDateReached(cert.passoutDate));
-        return ok({ success: true, certificates: visibleCertificates });
+        // Released = passoutDate arrived. `certificates` stays release-gated
+        // (completion certificates stay hidden), while `allCertificates` also
+        // carries the not-yet-released rows so the portal can still surface an
+        // assigned offer letter straight away.
+        const allCertificates = list.map((cert) => ({
+            ...cert,
+            released: isPassoutDateReached(cert.passoutDate),
+        }));
+        const visibleCertificates = allCertificates.filter((cert) => cert.released);
+        return ok({ success: true, certificates: visibleCertificates, allCertificates });
     },
 
     /**
@@ -481,7 +530,7 @@ export const certificateAPI = {
         const user = requireUser();
         await requireScreenAccess(user, 'certificate_management');
 
-        const { rollNo, skills, duration, passoutDate, certificateLink } = data;
+        const { rollNo, skills, duration, passoutDate, certificateLink, type, template } = data;
         const { data: reqDoc } = await runOne(
             supabase.from('certificaterequests').select('*').eq('_id', str(id)).limit(1),
             'Request not found'
@@ -518,6 +567,8 @@ export const certificateAPI = {
             duration: duration || reqDoc.duration,
             passoutDate: passoutDate || reqDoc.passoutDate || null,
             certificateLink: certificateLink ?? null,
+            type: type ?? null,
+            template: template ?? null,
             selectedCourses: [],
             issuedAt: ts,
             issuedBy: str(user._id),
@@ -525,10 +576,12 @@ export const certificateAPI = {
             updatedAt: ts,
         };
 
-        const { data: certificate } = await runOne(
-            supabase.from('certificates').insert(certRow).select(),
+        const [certificate] = (await writeTolerant(
+            (patch) => supabase.from('certificates').insert(patch).select(),
+            certRow,
+            ['type', 'template'],
             'Failed to issue certificate'
-        );
+        )) || [];
 
         await run(
             supabase
@@ -540,8 +593,8 @@ export const certificateAPI = {
         await syncEnrollmentStatusesForCertificates([{
             user: reqDoc.user,
             course: reqDoc.course,
-            passoutDate: certificate.passoutDate,
-            issuedAt: certificate.issuedAt,
+            passoutDate: certificate?.passoutDate,
+            issuedAt: certificate?.issuedAt,
         }]);
 
         return ok({ success: true, certificate });
@@ -713,7 +766,7 @@ export const certificateAPI = {
         const user = requireUser();
         await requireScreenAccess(user, 'certificate_management');
 
-        const { userId, courseId, skills, passoutDate, certificateLink, rollNo } = data;
+        const { userId, courseId, skills, passoutDate, certificateLink, rollNo, type, template } = data;
         const uid = str(userId);
         const cid = str(courseId);
 
@@ -794,6 +847,8 @@ export const certificateAPI = {
             duration,
             passoutDate: passoutDate ?? null,
             certificateLink: certificateLink ?? null,
+            type: type ?? null,
+            template: template ?? null,
             selectedCourses: [],
             issuedAt: ts,
             issuedBy: str(user._id),
@@ -801,16 +856,18 @@ export const certificateAPI = {
             updatedAt: ts,
         };
 
-        const { data: certificate } = await runOne(
-            supabase.from('certificates').insert(certRow).select(),
+        const [certificate] = (await writeTolerant(
+            (patch) => supabase.from('certificates').insert(patch).select(),
+            certRow,
+            ['type', 'template'],
             'Failed to issue certificate'
-        );
+        )) || [];
 
         await syncEnrollmentStatusesForCertificates([{
             user: uid,
             course: cid,
-            passoutDate: certificate.passoutDate,
-            issuedAt: certificate.issuedAt,
+            passoutDate: certificate?.passoutDate,
+            issuedAt: certificate?.issuedAt,
         }]);
 
         return ok({ success: true, certificate }, 201);
@@ -824,7 +881,7 @@ export const certificateAPI = {
         const user = requireUser();
         await requireScreenAccess(user, 'certificate_management');
 
-        const { passoutDate, skills, certificateLink, rollNo, duration } = data;
+        const { passoutDate, skills, certificateLink, rollNo, duration, type, template } = data;
         const { data: existing } = await runOne(
             supabase.from('certificates').select('*').eq('_id', str(id)).limit(1),
             'Certificate not found'
@@ -836,13 +893,17 @@ export const certificateAPI = {
         if (rollNo) patch.rollNo = rollNo;
         if (duration) patch.duration = duration;
         if (certificateLink !== undefined) patch.certificateLink = certificateLink;
+        if (type !== undefined) patch.type = type;
+        if (template !== undefined) patch.template = template;
 
-        const { data: certificate } = await runOne(
-            supabase.from('certificates').update(patch).eq('_id', existing._id).select(),
-            'Certificate not found'
-        );
+        const [certificate] = (await writeTolerant(
+            (patch) => supabase.from('certificates').update(patch).eq('_id', existing._id).select(),
+            patch,
+            ['type', 'template'],
+            'Failed to update certificate'
+        )) || [];
 
-        if (certificate.course) {
+        if (certificate?.course) {
             await syncEnrollmentStatusesForCertificates([{
                 user: certificate.user,
                 course: certificate.course,
@@ -867,7 +928,7 @@ export const certificateAPI = {
             'Certificate not found'
         );
 
-        if (certificate.course) {
+        if (certificate?.course) {
             await run(
                 supabase
                     .from('enrollments')
@@ -1421,6 +1482,7 @@ export const certificateAPI = {
             rollNo,
             duration,
             selectedCourses,
+            type,
         } = data;
         const uid = str(userId);
 
@@ -1468,6 +1530,7 @@ export const certificateAPI = {
             duration: duration || '',
             passoutDate: passoutDate ?? null,
             certificateLink: certificateLink ?? null,
+            type: type ?? null,
             selectedCourses: Array.isArray(selectedCourses) ? selectedCourses : [],
             issuedAt: ts,
             issuedBy: str(user._id),
@@ -1475,10 +1538,12 @@ export const certificateAPI = {
             updatedAt: ts,
         };
 
-        const { data: certificate } = await runOne(
-            supabase.from('certificates').insert(certRow).select(),
+        const [certificate] = (await writeTolerant(
+            (patch) => supabase.from('certificates').insert(patch).select(),
+            certRow,
+            ['type'],
             'Failed to issue teacher certificate'
-        );
+        )) || [];
 
         return ok({ success: true, certificate }, 201);
     },

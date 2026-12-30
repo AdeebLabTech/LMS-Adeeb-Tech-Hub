@@ -389,6 +389,7 @@ CREATE TABLE IF NOT EXISTS certificates (
     "duration"          text,
     "passoutDate"       text,
     "certificateLink"   text,
+    "type"              text,    -- student | internship | teacher (auto-generated)
     "selectedCourses"   jsonb,   -- [String]
     "issuedAt"          timestamptz,
     "issuedBy"          text,    -- ObjectId ref User

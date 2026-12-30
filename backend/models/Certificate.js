@@ -19,6 +19,12 @@ const certificateSchema = new mongoose.Schema({
     duration: String,
     passoutDate: String,
     certificateLink: String,
+    // Auto-generated certificate type: 'student' | 'internship' | 'teacher'.
+    // Derived from the user's role at issue time; null on legacy rows.
+    type: {
+        type: String,
+        default: null
+    },
     // For teacher certificates: admin-selected courses to display on the verify page
     selectedCourses: [{ type: String }],
     issuedAt: {

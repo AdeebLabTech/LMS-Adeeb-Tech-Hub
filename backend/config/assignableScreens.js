@@ -8,6 +8,7 @@ const ASSIGNABLE_SCREENS = [
     { id: 'intern_management', name: 'Intern Management', route: '/admin/interns', icon: 'Users' },
     { id: 'fee_verification', name: 'Fee Verification', route: '/admin/fees', icon: 'CreditCard' },
     { id: 'certificate_management', name: 'Certificate Management', route: '/admin/certificates', icon: 'Award' },
+    { id: 'letter_pad', name: 'Later Paid', route: '/admin/later-paid', icon: 'FileText' },
     { id: 'notification_management', name: 'Notification Management', route: '/admin/notifications', icon: 'Bell' },
     { id: 'expense_management', name: 'Expense Management', route: '/admin/expense', icon: 'DollarSign' },
     { id: 'project_management', name: 'Project Management', route: '/admin/projects', icon: 'FolderOpen' },

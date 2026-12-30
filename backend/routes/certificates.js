@@ -128,7 +128,7 @@ router.post('/request', protect, authorize('teacher'), async (req, res) => {
 // @access  Private (Admin)
 router.put('/requests/:id/approve', protect, requireScreenAccess('certificate_management'), async (req, res) => {
     try {
-        const { rollNo, skills, duration, passoutDate, certificateLink } = req.body;
+        const { rollNo, skills, duration, passoutDate, certificateLink, type } = req.body;
         const request = await CertificateRequest.findById(req.params.id);
 
         if (!request) {
@@ -158,6 +158,7 @@ router.put('/requests/:id/approve', protect, requireScreenAccess('certificate_ma
             duration: duration || request.duration,
             passoutDate: passoutDate || request.passoutDate,
             certificateLink,
+            type,
             issuedBy: req.user.id
         });
 
@@ -286,7 +287,7 @@ router.get('/courses', protect, requireScreenAccess('certificate_management'), a
 // @access  Private (Admin)
 router.post('/issue', protect, requireScreenAccess('certificate_management'), async (req, res) => {
     try {
-        const { userId, courseId, skills, passoutDate, certificateLink, rollNo } = req.body;
+        const { userId, courseId, skills, passoutDate, certificateLink, rollNo, type } = req.body;
 
         // Check if already issued
         const existing = await Certificate.findOne({ user: userId, course: courseId });
@@ -351,6 +352,7 @@ router.post('/issue', protect, requireScreenAccess('certificate_management'), as
             duration: duration,
             passoutDate,
             certificateLink,
+            type,
             issuedBy: req.user.id
         });
 
@@ -369,7 +371,7 @@ router.post('/issue', protect, requireScreenAccess('certificate_management'), as
 // @access  Private (Admin)
 router.put('/:id', protect, requireScreenAccess('certificate_management'), async (req, res) => {
     try {
-        const { passoutDate, skills, certificateLink, rollNo, duration } = req.body;
+        const { passoutDate, skills, certificateLink, rollNo, duration, type } = req.body;
 
         const certificate = await Certificate.findById(req.params.id);
         if (!certificate) {
@@ -382,6 +384,7 @@ router.put('/:id', protect, requireScreenAccess('certificate_management'), async
         if (rollNo) certificate.rollNo = rollNo;
         if (duration) certificate.duration = duration;
         if (certificateLink !== undefined) certificate.certificateLink = certificateLink;
+        if (type !== undefined) certificate.type = type;
 
         await certificate.save();
 
@@ -856,7 +859,7 @@ router.get('/teachers', protect, requireScreenAccess('certificate_management'), 
 // @access  Private (Admin)
 router.post('/issue-teacher', protect, requireScreenAccess('certificate_management'), async (req, res) => {
     try {
-        const { userId, skills, passoutDate, certificateLink, rollNo, duration, selectedCourses } = req.body;
+        const { userId, skills, passoutDate, certificateLink, rollNo, duration, selectedCourses, type } = req.body;
 
         const user = await User.findById(userId);
         if (!user || user.role !== 'teacher') {
@@ -888,6 +891,7 @@ router.post('/issue-teacher', protect, requireScreenAccess('certificate_manageme
             duration: duration || '',
             passoutDate,
             certificateLink,
+            type,
             selectedCourses: Array.isArray(selectedCourses) ? selectedCourses : [],
             issuedBy: req.user.id
         });

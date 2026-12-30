@@ -50,6 +50,7 @@ const CourseManagement = lazy(() => import('./pages/admin/CourseManagement'));
 const FeeVerification = lazy(() => import('./pages/admin/FeeVerification'));
 const PaidTasksManagement = lazy(() => import('./pages/admin/PaidTasksManagement'));
 const CertificateManagement = lazy(() => import('./pages/admin/CertificateManagement'));
+const LaterPaid = lazy(() => import('./pages/admin/LaterPaid'));
 const TeachersManagement = lazy(() => import('./pages/admin/TeachersManagement'));
 const StudentsManagement = lazy(() => import('./pages/admin/StudentsManagement'));
 const InternsManagement = lazy(() => import('./pages/admin/InternsManagement'));
@@ -191,6 +192,7 @@ const AppRoutes = () => {
         <Route path="paid-tasks" element={<PaidTasksManagement />} />
         <Route path="job-chat" element={<JobChat />} />
         <Route path="certificates" element={<CertificateManagement />} />
+        <Route path="later-paid" element={<LaterPaid />} />
         <Route path="students" element={<StudentsManagement />} />
         <Route path="teachers" element={<TeachersManagement />} />
         <Route path="interns" element={<InternsManagement />} />

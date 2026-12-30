@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Internship Certificate — Edit Screen</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="app-header">
+  <div>
+    <h1>Internship Certificate Edit Screen</h1>
+    <p>Page 2 of 2 — yahan se sara data change karein, preview saath saath update hoga.</p>
+  </div>
+  <nav class="toolbar">
+    <a class="btn secondary" href="/">👁 Output Page</a>
+  </nav>
+</header>
+
+<main class="edit-layout">
+  <form class="card" id="editForm">
+    <h2>Certificate Data</h2>
+    <p class="note">Jo change karein ge, right side preview mein foran nazar aayega. <b>Save</b> dabane par Output page par bhi yehi data show hoga.</p>
+
+    <h3>Institute</h3>
+    <div class="field"><label for="institute">Institute Name *</label><input type="text" id="institute" maxlength="90" required></div>
+    <div class="field"><label for="tagline">Tagline (orange line)</label><input type="text" id="tagline" maxlength="110"></div>
+    <div class="grid-2">
+      <div class="field"><label for="serialLabel">Serial Label</label><input type="text" id="serialLabel" maxlength="30"></div>
+      <div class="field"><label for="serialNumber">Serial Number</label><input type="text" id="serialNumber" maxlength="40"></div>
+    </div>
+
+    <h3>Title</h3>
+    <div class="field"><label for="title">Banner Title (circuit banner par)</label><input type="text" id="title" maxlength="60"></div>
+    <div class="field"><label for="presentedTo">Presented To Line</label><input type="text" id="presentedTo" maxlength="90"></div>
+
+    <h3>Student</h3>
+    <div class="grid-2">
+      <div class="field"><label for="namePrefix">Name Ke Start Mein</label>
+        <select id="namePrefix">
+          <option value="Ms.">Ms. (Female)</option>
+          <option value="Mr.">Mr. (Male)</option>
+        </select></div>
+      <div class="field"><label for="studentName">Student Name *</label><input type="text" id="studentName" maxlength="70" required></div>
+    </div>
+    <div class="grid-2">
+      <div class="field"><label for="course">Internship Field / Course *</label><input type="text" id="course" maxlength="90" required></div>
+      <div class="field"><label for="duration">Duration</label><input type="text" id="duration" maxlength="40"></div>
+    </div>
+    <div class="field"><label for="description">Description</label>
+      <textarea id="description" maxlength="600"></textarea>
+      <p class="note">{course}, {duration} aur {student} likhein to wo khud bhar jayenge. Course aur duration bold show honge, quotes ke baghair.</p></div>
+
+    <h3>Date &amp; QR</h3>
+    <div class="grid-2">
+      <div class="field"><label for="dateLabel">Date Label</label><input type="text" id="dateLabel" maxlength="30"></div>
+      <div class="field"><label for="issueDate">Issue Date</label><input type="text" id="issueDate" maxlength="50"></div>
+    </div>
+    <div class="field"><label for="verificationLabel">QR Ke Neeche Wala Text (QR image public/assets/qr-code.png se aata hai)</label><input type="text" id="verificationLabel" maxlength="60"></div>
+
+    <h3>Signature</h3>
+    <div class="field"><label for="signatoryName">Signatory Name</label><input type="text" id="signatoryName" maxlength="70"></div>
+    <div class="field"><label for="signatoryTitle">Signatory Title</label><input type="text" id="signatoryTitle" maxlength="80"></div>
+    <div class="grid-2">
+      <div class="field"><label for="signatureText">Signature Text (Allison Script font mein show hoga)</label><input type="text" id="signatureText" maxlength="60"></div>
+      <div class="field"><label for="signatureColor">Signature Colour</label>
+        <div class="color-row"><input type="color" id="signatureColor"><span id="signatureColorText"></span></div></div>
+    </div>
+
+    <h3>Colours &amp; Show / Hide</h3>
+    <div class="grid-2">
+      <div class="field"><label for="headingColor">Heading Colour</label>
+        <div class="color-row"><input type="color" id="headingColor"><span id="headingColorText"></span></div></div>
+      <div class="field"><label for="nameColor">Student Name Colour</label>
+        <div class="color-row"><input type="color" id="nameColor"><span id="nameColorText"></span></div></div>
+      <div class="field"><label for="accentColor">Orange Accent Colour</label>
+        <div class="color-row"><input type="color" id="accentColor"><span id="accentColorText"></span></div></div>
+    </div>
+    <div class="checks">
+      <label><input type="checkbox" id="showSerial"> Show Serial No</label>
+      <label><input type="checkbox" id="showLogos"> Show Logos</label>
+      <label><input type="checkbox" id="showQr"> Show QR Code</label>
+    </div>
+
+    <div class="actions">
+      <button class="btn" id="saveBtn" type="submit">💾 Save</button>
+      <button class="btn secondary" id="resetBtn" type="button" style="border:1.5px solid #bcccdc;">↺ Reset to Sample</button>
+      <a class="btn blue" href="/">👁 Output Page</a>
+    </div>
+    <div class="message" id="message"></div>
+
+    <h3>Images</h3>
+    <p class="note">JPG/PNG/WebP, max 8 MB. Background ke liye A4 landscape size best hai. Logo ke liye transparent PNG best rahega.</p>
+    <div class="upload-row">
+      <div class="field"><label for="file-background">Background Image</label><input type="file" id="file-background" accept="image/jpeg,image/png,image/webp"></div>
+      <div class="actions" style="margin-top:0;">
+        <button class="btn blue" type="button" data-upload="background">⬆ Upload Background</button>
+        <button class="btn secondary" type="button" data-restore="background" style="border:1.5px solid #bcccdc;">Restore Original</button>
+      </div>
+    </div>
+    <div class="upload-row">
+      <div class="field"><label for="file-logo1">Logo 1 (Adeeb Tech Lab)</label><input type="file" id="file-logo1" accept="image/jpeg,image/png,image/webp"></div>
+      <div class="actions" style="margin-top:0;">
+        <button class="btn blue" type="button" data-upload="logo1">⬆ Upload Logo 1</button>
+        <button class="btn secondary" type="button" data-restore="logo1" style="border:1.5px solid #bcccdc;">Restore Original</button>
+      </div>
+    </div>
+    <div class="upload-row">
+      <div class="field"><label for="file-logo2">Logo 2 (Academy)</label><input type="file" id="file-logo2" accept="image/jpeg,image/png,image/webp"></div>
+      <div class="actions" style="margin-top:0;">
+        <button class="btn blue" type="button" data-upload="logo2">⬆ Upload Logo 2</button>
+        <button class="btn secondary" type="button" data-restore="logo2" style="border:1.5px solid #bcccdc;">Restore Original</button>
+      </div>
+    </div>
+    <div class="message" id="bgMessage"></div>
+  </form>
+
+  <div class="preview-sticky">
+    <div class="preview-shell" id="previewShell"></div>
+    <p class="hint">Live preview — Save karne ke baad Output page par Print / PDF / PNG milega.</p>
+  </div>
+</main>
+
+<script src="js/certificate.js"></script>
+<script src="js/edit.js"></script>
+</body>
+</html>
