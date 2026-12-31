@@ -75,6 +75,28 @@ export function certificateDescriptionParts(d = {}) {
         );
 }
 
+/** Preset skills lists keyed by course title pattern for Student Certificates. */
+export const DEFAULT_COURSE_SKILLS = [
+    {
+        match: /basic\s*computer/i,
+        skills: [
+            'Computer Application',
+            'Windows & Software Installation',
+            'MS Office',
+            'Internet & Email',
+            'Typing Skills',
+            'Internet Browsing',
+        ],
+    },
+];
+
+function getPresetSkillsForCourse(courseTitle) {
+    const title = String(courseTitle || '').trim();
+    if (!title) return '';
+    const preset = DEFAULT_COURSE_SKILLS.find((item) => item.match.test(title));
+    return preset ? preset.skills.join('\n') : '';
+}
+
 /** Auto-fill Student Certificate data from the selected LMS student + course. */
 export function buildStudentCertData({ student = {}, course = {}, certificate = {}, overrides = {} } = {}) {
     const courseTitle = overrides.course ?? course.title ?? course.name ?? certificate?.skills ?? '';
@@ -83,11 +105,18 @@ export function buildStudentCertData({ student = {}, course = {}, certificate = 
     const passoutDate = overrides.passoutDate ?? certificate?.passoutDate ?? new Date();
     const prefix = isFemale(student.gender) ? 'MS.' : 'MR.';
 
-    // Turn existing comma/newline skills into one-per-line list (skipping pure course title duplicate if empty).
-    const rawSkills = certificate?.skills || '';
-    const skillsLines = rawSkills
-        ? String(rawSkills).split(/[\n,]+/).map((s) => s.trim()).filter(Boolean).join('\n')
-        : '';
+    // Turn existing comma/newline skills into one-per-line list. When empty (or
+    // equal to the course title), fall back to the saved course preset list.
+    const rawSkills = String(certificate?.skills || '').trim();
+    const isJustCourseTitle =
+        rawSkills &&
+        courseTitle &&
+        rawSkills.toLowerCase() === String(courseTitle).trim().toLowerCase();
+    const presetSkills = getPresetSkillsForCourse(courseTitle);
+    const skillsLines =
+        rawSkills && !isJustCourseTitle
+            ? rawSkills.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean).join('\n')
+            : presetSkills || rawSkills;
 
     return {
         kind: 'student',
@@ -243,29 +272,29 @@ export async function drawStudentCertificateCanvas(d) {
         }
     };
 
-    fitText(d.institute, 91 * U, 2.3 * U, 4.35 * U, '800', heading, 'right', 78 * U);
+    fitText(d.institute, 91 * U, 3.3 * U, 3.7 * U, '800', heading, 'right', 78 * U);
 
     if (d.showSerial && (d.serialLabel || d.serialNumber)) {
-        ctx.font = `400 ${1.75 * U}px ${COND}`;
+        ctx.font = `400 ${1.48 * U}px ${COND}`;
         ctx.fillStyle = '#222';
         ctx.textAlign = 'left';
         const label = `${d.serialLabel || ''} `;
-        ctx.fillText(label, 10.3 * U, 7.6 * U);
+        ctx.fillText(label, 10.3 * U, 7.2 * U);
         const lw = ctx.measureText(label).width;
-        ctx.font = `700 ${1.75 * U}px ${COND}`;
-        ctx.fillText(d.serialNumber || '', 10.3 * U + lw, 7.6 * U);
+        ctx.font = `700 ${1.48 * U}px ${COND}`;
+        ctx.fillText(d.serialNumber || '', 10.3 * U + lw, 7.2 * U);
         const vw = ctx.measureText(d.serialNumber || '').width;
         ctx.strokeStyle = '#555';
         ctx.lineWidth = 4;
         ctx.setLineDash([10, 8]);
         ctx.beginPath();
-        ctx.moveTo(10.3 * U + lw, 7.6 * U + 2.15 * U);
-        ctx.lineTo(10.3 * U + lw + vw + 18, 7.6 * U + 2.15 * U);
+        ctx.moveTo(10.3 * U + lw, 7.2 * U + 1.85 * U);
+        ctx.lineTo(10.3 * U + lw + vw + 18, 7.2 * U + 1.85 * U);
         ctx.stroke();
         ctx.setLineDash([]);
     }
 
-    fitText(d.poweredBy, 91 * U, 7.3 * U, 2.25 * U, '600', heading, 'right', 55 * U);
+    fitText(d.poweredBy, 91 * U, 7.1 * U, 1.9 * U, '600', heading, 'right', 55 * U);
 
     let logoX = 19.8 * U;
     [logo1, logo2].forEach((logo) => {
@@ -276,7 +305,7 @@ export async function drawStudentCertificateCanvas(d) {
         logoX += w + 1.6 * U;
     });
 
-    const bx = 45.7 * U;
+    const bx = 46.7 * U;
     const by = 10.7 * U;
     const bw = 46.5 * U;
     const bh = 9.6 * U;
@@ -291,16 +320,19 @@ export async function drawStudentCertificateCanvas(d) {
         ctx.fillStyle = heading;
         ctx.fillRect(bx, by, bw, bh);
     }
-    fitText(d.title, bx + bw - 1.4 * U, by + 0.7 * U, 5.5 * U, '800', '#ffffff', 'right', bw - 9.4 * U, 1.18);
-    fitText(d.subtitle, bx + bw - 1.4 * U, by + 6.4 * U, 2.6 * U, '600', accent, 'right', bw - 9.4 * U, 1.18);
+    const titleH = 4.65 * 1.02 * 1.18 * U;
+    const subH = 2.2 * 1.15 * 1.18 * U;
+    const bannerTop = by + (bh - (titleH + subH)) / 2;
+    fitText(d.title, bx + bw - 1.4 * U, bannerTop, 4.65 * U, '800', '#ffffff', 'right', bw - 9.4 * U, 1.18);
+    fitText(d.subtitle, bx + bw - 1.4 * U, bannerTop + titleH, 2.2 * U, '600', accent, 'right', bw - 9.4 * U, 1.18);
 
-    fitText(d.presentedTo, 52 * U, 23 * U, 2.35 * U, '600', '#111111', 'center', 72 * U);
-    fitText(certificateFullName(d), 52 * U, 30 * U, 6.8 * U, '800', d.nameColor || heading, 'center', 72 * U, 0, true);
+    fitText(d.presentedTo, 52 * U, 23 * U, 2.0 * U, '600', '#111111', 'center', 72 * U);
+    fitText(certificateFullName(d), 52 * U, 30 * U, 5.75 * U, '800', d.nameColor || heading, 'center', 72 * U, 0, true);
 
     const skills = String(d.skills || '').split('\n').map((s) => s.trim()).filter(Boolean);
     if (d.showSkills && skills.length) {
         const cols = skills.length <= 8 ? Math.ceil(skills.length / 2) : 4;
-        const size = (skills.length > 12 ? 1.4 : skills.length > 8 ? 1.55 : 1.7) * U;
+        const size = (skills.length > 12 ? 1.2 : skills.length > 8 ? 1.32 : 1.45) * U;
         ctx.font = `700 ${size}px ${COND}`;
         ctx.fillStyle = '#111';
         ctx.textAlign = 'left';
@@ -327,7 +359,7 @@ export async function drawStudentCertificateCanvas(d) {
 
     // Centered description with bold placeholders
     (() => {
-        let size = 1.88 * U;
+        let size = 1.6 * U;
         const maxW = 66 * U;
         const cx = 52 * U;
         let y = 45.3 * U;
@@ -376,10 +408,10 @@ export async function drawStudentCertificateCanvas(d) {
         });
     })();
 
-    fitText(d.dateLabel, 25 * U, 55.6 * U, 2 * U, '600', heading, 'center', 22 * U);
+    fitText(d.dateLabel, 25 * U, 55.6 * U, 1.65 * U, '600', heading, 'center', 22 * U);
     ctx.fillStyle = accent;
-    ctx.fillRect(14 * U, 59 * U, 22 * U, 0.22 * U);
-    fitText(d.issueDate, 25 * U, 60 * U, 1.75 * U, '400', '#111111', 'center', 22 * U);
+    ctx.fillRect(14 * U, 58.12 * U, 22 * U, 0.22 * U);
+    fitText(d.issueDate, 25 * U, 59.04 * U, 1.2 * U, '400', '#111111', 'center', 22 * U);
 
     if (qr) {
         const q = 11.2 * U;
@@ -391,20 +423,20 @@ export async function drawStudentCertificateCanvas(d) {
         ctx.strokeStyle = '#0b3d6e';
         ctx.lineWidth = 0.22 * U;
         ctx.strokeRect(qx, qy, q, q);
-        fitText(d.verificationLabel, W / 2, qy + q + 0.55 * U, 1.12 * U, '700', '#111111', 'center', 12.6 * U);
+        fitText(d.verificationLabel, W / 2, qy + q + 0.55 * U, 0.95 * U, '700', '#111111', 'center', 12.6 * U);
     }
 
     const sx = 74 * U;
-    fitText(d.signatoryName, sx, 55.4 * U, 2.45 * U, '800', heading, 'center', 25 * U);
-    fitText(d.signatoryTitle, sx, 58.3 * U, 1.5 * U, '700', heading, 'center', 25 * U);
+    fitText(d.signatoryName, sx, 55.4 * U, 1.65 * U, '800', heading, 'center', 25 * U);
+    fitText(d.signatoryTitle, sx, 57.28 * U, 1.02 * U, '700', heading, 'center', 25 * U);
     ctx.fillStyle = accent;
-    ctx.fillRect(61.5 * U, 60.35 * U, 25 * U, 0.22 * U);
+    ctx.fillRect(61.5 * U, 58.85 * U, 25 * U, 0.22 * U);
     if (d.signatureText && d.signatureText.trim()) {
-        ctx.font = `400 ${4.4 * U}px "Allison Script","Segoe Script",cursive`;
+        ctx.font = `400 ${3.0 * U}px "Allison Script","Segoe Script",cursive`;
         ctx.fillStyle = d.signatureColor || '#008000';
         ctx.textAlign = 'center';
         ctx.save();
-        ctx.translate(sx, 61.6 * U);
+        ctx.translate(sx, 58.57 * U);
         ctx.rotate((-4 * Math.PI) / 180);
         ctx.fillText(d.signatureText, 0, 0, 24 * U);
         ctx.restore();

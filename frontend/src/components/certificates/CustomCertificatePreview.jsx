@@ -29,7 +29,7 @@ function runAutoFit(root) {
     const desc = root.querySelector('.cert-desc');
     if (desc && root.clientWidth) {
         const maxLines = root.dataset.certKind === 'internship' ? 3 : 2;
-        let dSize = root.dataset.certKind === 'internship' ? 1.6 : 1.88;
+        let dSize = root.dataset.certKind === 'internship' ? 1.6 : 1.6;
         desc.style.fontSize = `${dSize}cqw`;
         let guard = 0;
         while (guard < 40) {
@@ -59,7 +59,7 @@ const StudentCertificateCanvas = ({ data }) => {
         .map((s) => s.trim())
         .filter(Boolean);
     const cols = skills.length <= 8 ? Math.max(1, Math.ceil(skills.length / 2)) : 4;
-    const skillBaseSize = skills.length > 12 ? 1.4 : skills.length > 8 ? 1.55 : 1.7;
+    const skillBaseSize = skills.length > 12 ? 1.2 : skills.length > 8 ? 1.32 : 1.45;
     const gridStyle = {
         gridTemplateColumns: `repeat(${cols}, 1fr)`,
         ...(cols === 3 ? { left: '26cqw', right: '22cqw' } : cols <= 2 ? { left: '33cqw', right: '29cqw' } : {}),
@@ -73,7 +73,7 @@ const StudentCertificateCanvas = ({ data }) => {
                 '--accent': accent,
             }}
         >
-            <div className="cert-institute" data-fit="4.35" style={{ color: heading }}>
+            <div className="cert-institute" data-fit="3.7" style={{ color: heading }}>
                 {data.institute || ''}
             </div>
 
@@ -84,7 +84,7 @@ const StudentCertificateCanvas = ({ data }) => {
             )}
 
             {data.poweredBy && (
-                <div className="cert-powered" data-fit="2.25" style={{ color: heading }}>
+                <div className="cert-powered" data-fit="1.9" style={{ color: heading }}>
                     {data.poweredBy}
                 </div>
             )}
@@ -97,19 +97,19 @@ const StudentCertificateCanvas = ({ data }) => {
             )}
 
             <div className="cert-banner">
-                <div className="banner-title" data-fit="5.5">{data.title || ''}</div>
+                <div className="banner-title" data-fit="4.65">{data.title || ''}</div>
                 {data.subtitle && (
-                    <div className="banner-subtitle" data-fit="2.6" style={{ color: accent }}>
+                    <div className="banner-subtitle" data-fit="2.2" style={{ color: accent }}>
                         {data.subtitle}
                     </div>
                 )}
             </div>
 
             {data.presentedTo && (
-                <div className="cert-presented" data-fit="2.35">{data.presentedTo}</div>
+                <div className="cert-presented" data-fit="2.0">{data.presentedTo}</div>
             )}
 
-            <div className="cert-name" data-fit="6.8" style={{ color: data.nameColor || heading }}>
+            <div className="cert-name" data-fit="5.75" style={{ color: data.nameColor || heading }}>
                 {fullName}
             </div>
 
@@ -141,14 +141,14 @@ const StudentCertificateCanvas = ({ data }) => {
                         onError={(e) => { e.currentTarget.style.display = 'none'; }}
                     />
                     {data.verificationLabel && (
-                        <div className="qr-label" data-fit="1.12">{data.verificationLabel}</div>
+                        <div className="qr-label" data-fit="0.95">{data.verificationLabel}</div>
                     )}
                 </div>
             )}
 
             <div className="cert-sign">
-                <div className="sign-name" data-fit="2.45" style={{ color: heading }}>{data.signatoryName || ''}</div>
-                <div className="sign-title" data-fit="1.5" style={{ color: heading }}>{data.signatoryTitle || ''}</div>
+                <div className="sign-name" data-fit="1.65" style={{ color: heading }}>{data.signatoryName || ''}</div>
+                <div className="sign-title" data-fit="1.02" style={{ color: heading }}>{data.signatoryTitle || ''}</div>
                 <div className="sign-line" />
                 {data.signatureText && data.signatureText.trim() && (
                     <div className="signature" style={{ color: data.signatureColor || '#008000' }}>
