@@ -428,8 +428,8 @@ export const courseAPI = {
 
         let query = supabase.from('courses').select('*');
         if (filters.targetAudience) query = query.eq('targetAudience', filters.targetAudience);
-        if (filters.location) query = query.eq('location', filters.location);
-        if (filters.city) query = query.eq('city', filters.city);
+        if (filters.location) query = query.ilike('location', str(filters.location).trim());
+        if (filters.city) query = query.ilike('city', str(filters.city).trim());
         if (filters.isActive !== undefined) query = query.eq('isActive', filters.isActive);
 
         if (search) {

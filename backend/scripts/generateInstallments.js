@@ -17,7 +17,7 @@ const Certificate = require('../models/Certificate');
 const Enrollment = require('../models/Enrollment');
 const moment = require('moment-timezone');
 const { sendPushNotification } = require('../utils/pushHelper');
-const { isPassoutDateReached } = require('../utils/enrollmentStatusSync');
+const { isOfferLetterCertificate, isPassoutDateReached } = require('../utils/enrollmentStatusSync');
 
 /**
  * Generate installments for all eligible enrollments
@@ -59,11 +59,13 @@ const generateInstallments = async (io) => {
                     continue;
                 }
 
-                // Check if user has a certificate for this course
-                const hasCertificate = await Certificate.findOne({
+                // Check if user has a real completion certificate for this course
+                // (Offer Letters never stop monthly installments or complete courses.)
+                const courseCerts = await Certificate.find({
                     user: fee.user._id || fee.user,
                     course: fee.course._id || fee.course
                 });
+                const hasCertificate = (courseCerts || []).find(c => !isOfferLetterCertificate(c)) || null;
 
                 if (hasCertificate) {
                     // Fee generation sirf tab rukegi jab certificate RELEASE ho
@@ -201,7 +203,13 @@ const updateEnrollmentStatus = async () => {
             Certificate.find({})
         ]);
         const enrollmentBy = new Map(enrollments.map(e => [`${e.user}|${e.course}`, e]));
-        const certificateBy = new Map(certificates.map(c => [`${c.user}|${c.course}`, c]));
+        // Only real completion certificates count toward Completed status.
+        // Offer Letters must NEVER mark an enrollment/skill as completed.
+        const certificateBy = new Map(
+            certificates
+                .filter(c => !isOfferLetterCertificate(c))
+                .map(c => [`${c.user}|${c.course}`, c])
+        );
         let updatedCount = 0;
 
         for (const fee of fees) {

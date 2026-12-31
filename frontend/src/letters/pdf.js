@@ -13,6 +13,29 @@ const A4_W = 210; // mm
 const A4_H = 297; // mm
 /** Target raster width for a 300dpi A4 page (2480px). */
 const TARGET_PX = 2480;
+/** html2canvas's internal 1x1 GIF used by FontMetrics.parseMetrics(). */
+const HTML2CANVAS_PROBE_IMG =
+    'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
+/**
+ * Tailwind Preflight sets `img { display: block; vertical-align: middle }`
+ * globally. html2canvas measures font baselines by appending a hidden `<span>`
+ * and 1x1 `<img>` directly to `document.body` — when Tailwind forces that probe
+ * image onto a new line, EVERY text node renders shifted downward past borders
+ * and underlines (NTN/Date lines, section headings, signatures).
+ *
+ * Scoped strictly to html2canvas's exact 1x1 probe image so no real image on
+ * the page or inside the letter is affected.
+ */
+function withHtml2CanvasBaselineFix(fn) {
+    const style = document.createElement('style');
+    style.setAttribute('data-html2canvas-baseline-fix', '1');
+    style.textContent = `img[src="${HTML2CANVAS_PROBE_IMG}"] { display: inline !important; max-width: none !important; width: 1px !important; height: 1px !important; }`;
+    document.head.appendChild(style);
+    return Promise.resolve()
+        .then(fn)
+        .finally(() => style.remove());
+}
 
 function scaleFor(width) {
     return Math.min(4, Math.max(2, TARGET_PX / Math.max(width, 1)));
@@ -23,18 +46,22 @@ async function rasterise(element) {
     const height = element.offsetHeight || element.getBoundingClientRect().height;
     if (!width || !height) throw new Error('Letter page has no size to capture');
 
-    return html2canvas(element, {
-        scale: scaleFor(width),
-        backgroundColor: '#ffffff',
-        useCORS: true,
-        allowTaint: false,
-        logging: false,
-        imageTimeout: 20000,
-        width,
-        height,
-        windowWidth: width,
-        windowHeight: height,
-    });
+    return withHtml2CanvasBaselineFix(() =>
+        html2canvas(element, {
+            scale: scaleFor(width),
+            backgroundColor: '#ffffff',
+            useCORS: true,
+            allowTaint: false,
+            logging: false,
+            imageTimeout: 20000,
+            width,
+            height,
+            windowWidth: window.innerWidth || width,
+            windowHeight: window.innerHeight || height,
+            scrollX: 0,
+            scrollY: 0,
+        })
+    );
 }
 
 /**
@@ -95,39 +122,4 @@ export function downloadBlob(blob, filename) {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 30_000);
-}
-
-/**
- * Open a clean A4 print window containing only the letter, so the browser's
- * "Save as PDF" produces the same document as the Letter Pad preview.
- */
-export function printLetterWindow(type, mountEl) {
-    if (!mountEl) return;
-    const html = mountEl.innerHTML;
-    const win = window.open('', '_blank', 'width=900,height=1200');
-    if (!win) {
-        window.alert('Pop-up blocked - allow pop-ups to print this letter.');
-        return;
-    }
-    win.document.open();
-    win.document.write(`<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>Adeeb Letter</title>
-<link rel="stylesheet" href="/letters/css/${type}.css">
-<style>
-  @page { size: A4; margin: 0; }
-  html, body { margin: 0; padding: 0; background: #fff; }
-  .letter-scope .letter-shell { width: 210mm !important; margin: 0 !important; box-shadow: none !important; }
-</style>
-</head><body><div class="letter-scope"><div class="letter-shell">${html}</div></div></body></html>`);
-    win.document.close();
-    const done = () => {
-        try {
-            win.focus();
-            win.print();
-        } catch {
-            /* print() can throw when the window is already closing */
-        }
-    };
-    win.onload = () => setTimeout(done, 250);
-    setTimeout(done, 1200);
 }

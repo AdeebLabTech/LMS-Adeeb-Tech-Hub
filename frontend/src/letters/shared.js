@@ -73,11 +73,13 @@ export function header(d) {
         [`${ASSET}/icon-web.png`, d.website || '', `https://${String(d.website || '').replace(/^https?:\/\//, '')}`],
         [`${ASSET}/icon-location.png`, d.address || '', d.mapLink || ''],
     ].forEach((pair) => {
-        const row = el('div');
+        const row = el('div', 'contact-row');
+        const icWrap = el('span', 'ic-wrap');
         const ic = el('img', 'ic');
         ic.src = pair[0];
         ic.alt = '';
-        row.appendChild(ic);
+        icWrap.appendChild(ic);
+        row.appendChild(icWrap);
         const link = el('a', '', pair[1]);
         link.href = pair[2];
         link.target = '_blank';

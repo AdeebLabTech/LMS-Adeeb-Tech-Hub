@@ -1,5 +1,5 @@
-const STATIC_CACHE = 'static-v2';
-const RUNTIME_CACHE = 'runtime-v2';
+const STATIC_CACHE = 'static-v3';
+const RUNTIME_CACHE = 'runtime-v3';
 
 self.addEventListener('push', function (e) {
     const data = e.data ? e.data.json() : {};
@@ -57,8 +57,16 @@ self.addEventListener('fetch', (event) => {
     const url = new URL(request.url);
     if (url.origin !== self.location.origin) return;
 
-    // Never cache API or socket requests (browser default rakho)
-    if (url.pathname.startsWith('/api') || url.pathname.startsWith('/socket.io')) return;
+    // Never cache API, socket, or Vite dev-server module requests
+    if (
+        url.pathname.startsWith('/api') ||
+        url.pathname.startsWith('/socket.io') ||
+        url.pathname.startsWith('/src/') ||
+        url.pathname.startsWith('/@') ||
+        url.pathname.startsWith('/node_modules/') ||
+        url.searchParams.has('t') ||
+        url.searchParams.has('v')
+    ) return;
 
     // Page loads: NETWORK-FIRST hamesha taaki live par wahi UI mile jo local par hai.
     // Offline hone par purana cache fallback.

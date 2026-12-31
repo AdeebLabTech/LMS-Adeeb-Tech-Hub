@@ -1,0 +1,227 @@
+/* Scoped styles ported from the Exemple student & internship certificate generators.
+   Both render at exact A4 Landscape (297 x 210) using container-query units (cqw). */
+
+@font-face {
+  font-family: 'Allison Script';
+  src: url('/certificates/student/fonts/Allison_Script.otf') format('opentype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Jaguar jugglers';
+  src: url('/certificates/internship/fonts/Adeeb_technology_Lab_Jaguar_jugglers.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Poor Richard';
+  src: url('/certificates/internship/fonts/Poor_Richard_Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+.custom-cert-shell {
+  container-type: inline-size;
+  width: 100%;
+  margin: 0 auto;
+  box-shadow: 0 10px 30px rgba(10, 42, 74, 0.22);
+  border-radius: 6px;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+/* ==========================================================================
+   STUDENT CERTIFICATE (The Computer Courses Bahawalpur)
+   ========================================================================== */
+.student-cert-scope .certificate {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 297 / 210;
+  background: #fff center / 100% 100% no-repeat;
+  overflow: hidden;
+  font-family: 'Arial Narrow', 'Liberation Sans Narrow', 'Roboto Condensed', 'DejaVu Sans Condensed', Arial, sans-serif;
+  font-stretch: condensed;
+  color: #111;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.student-cert-scope .certificate > div { position: absolute; }
+.student-cert-scope .cert-institute {
+  top: 2.3cqw; left: 13cqw; right: 8cqw; padding-right: 1cqw;
+  text-align: right;
+  font-size: 4.35cqw; font-weight: 800; letter-spacing: 0.01em; line-height: 1.08;
+  white-space: nowrap; overflow: hidden;
+}
+.student-cert-scope .cert-serial { top: 7.6cqw; left: 10.3cqw; font-size: 1.75cqw; color: #222; white-space: nowrap; }
+.student-cert-scope .cert-serial .serial-value { border-bottom: 0.18cqw dashed #555; padding: 0 0.5cqw; font-weight: 700; }
+.student-cert-scope .cert-powered {
+  top: 7.3cqw; right: 8cqw; left: 36cqw; padding-right: 1cqw;
+  text-align: right; font-size: 2.25cqw; font-weight: 600; letter-spacing: 0.02em;
+  white-space: nowrap; overflow: hidden;
+}
+.student-cert-scope .cert-logos {
+  top: 10.5cqw; left: 19.8cqw;
+  display: flex; align-items: center; gap: 1.6cqw;
+}
+.student-cert-scope .cert-logos img { height: 9.6cqw; width: auto; object-fit: contain; }
+.student-cert-scope .cert-banner {
+  top: 10.7cqw; right: 6.8cqw; width: 46.5cqw; height: 9.6cqw;
+  background: url('/certificates/student/navy-strip.png') left center / 116% 100% no-repeat;
+  display: flex; flex-direction: column; justify-content: center; align-items: stretch;
+  padding: 0 1.4cqw 0 8cqw; text-align: right;
+  -webkit-print-color-adjust: exact; print-color-adjust: exact;
+}
+.student-cert-scope .cert-banner .banner-title {
+  color: #fff; font-size: 5.5cqw; font-weight: 800; line-height: 1.02; letter-spacing: 0.015em;
+  white-space: nowrap; transform: scaleY(1.18); transform-origin: right center;
+}
+.student-cert-scope .cert-banner .banner-subtitle {
+  font-size: 2.6cqw; font-weight: 600; letter-spacing: 0.1em; line-height: 1.15;
+  white-space: nowrap; transform: scaleY(1.18); transform-origin: right center;
+}
+.student-cert-scope .cert-presented {
+  top: 23cqw; left: 16cqw; right: 12cqw; text-align: center;
+  font-size: 2.35cqw; font-weight: 600; color: #111; letter-spacing: 0.015em;
+  white-space: nowrap; overflow: hidden;
+}
+.student-cert-scope .cert-name {
+  top: 25.6cqw; left: 16cqw; right: 12cqw; height: 8.8cqw;
+  display: flex; align-items: center; justify-content: center; text-align: center;
+  font-size: 6.8cqw; font-weight: 800; line-height: 1.08;
+  white-space: nowrap; overflow: hidden;
+}
+.student-cert-scope .cert-skills {
+  top: 34.9cqw; left: 20.5cqw; right: 16cqw; height: 7.6cqw;
+  display: grid; grid-template-columns: repeat(4, 1fr);
+  align-content: center; row-gap: 1.2cqw; column-gap: 1.5cqw;
+  font-size: 1.7cqw; font-weight: 700; color: #111;
+}
+.student-cert-scope .cert-skills span { white-space: nowrap; overflow: hidden; }
+.student-cert-scope .cert-skills span::before { content: '• '; }
+.student-cert-scope .cert-divider {
+  top: 43.2cqw; left: 29cqw; right: 29cqw;
+  display: flex; align-items: center; justify-content: space-between;
+}
+.student-cert-scope .cert-divider::before {
+  content: ''; position: absolute; left: 0; right: 0; top: 50%;
+  height: 0.22cqw; margin-top: -0.11cqw; background: var(--accent, #f58220);
+}
+.student-cert-scope .cert-divider i {
+  position: relative; width: 1.35cqw; height: 1.35cqw; border-radius: 50%;
+  background: #0b3d6e; display: block;
+}
+.student-cert-scope .cert-desc {
+  top: 45.3cqw; left: 18.5cqw; right: 15.5cqw; text-align: center;
+  font-size: 1.88cqw; line-height: 1.36; color: #222; overflow-wrap: anywhere;
+}
+.student-cert-scope .cert-desc b { color: #111; }
+.student-cert-scope .cert-date { top: 55.6cqw; left: 14cqw; width: 22cqw; text-align: center; }
+.student-cert-scope .cert-date .date-label { font-size: 2cqw; font-weight: 600; }
+.student-cert-scope .cert-date .date-line { height: 0.22cqw; background: var(--accent, #f58220); margin: 0.8cqw 0; }
+.student-cert-scope .cert-date .date-value { font-size: 1.75cqw; font-weight: 400; color: #111; white-space: nowrap; }
+.student-cert-scope .cert-qr { top: 52.5cqw; left: 50%; transform: translateX(-50%); width: 13cqw; text-align: center; }
+.student-cert-scope .cert-qr img {
+  width: 11.2cqw; height: 11.2cqw; display: block; margin: 0 auto;
+  border: 0.22cqw solid #0b3d6e; border-radius: 0.5cqw; background: #fff; padding: 0.35cqw;
+}
+.student-cert-scope .cert-qr .qr-label {
+  font-size: 1.12cqw; font-weight: 700; color: #111; letter-spacing: 0.03em;
+  margin-top: 0.55cqw; white-space: nowrap; overflow: hidden; text-align: center;
+}
+.student-cert-scope .cert-sign { top: 55.4cqw; right: 13.5cqw; width: 25cqw; text-align: center; }
+.student-cert-scope .cert-sign .sign-name { font-size: 2.45cqw; font-weight: 800; white-space: nowrap; overflow: hidden; }
+.student-cert-scope .cert-sign .sign-title { font-size: 1.5cqw; font-weight: 700; letter-spacing: 0.05em; white-space: nowrap; overflow: hidden; }
+.student-cert-scope .cert-sign .sign-line { height: 0.22cqw; background: var(--accent, #f58220); margin: 0.55cqw 0 0.2cqw; }
+.student-cert-scope .cert-sign .signature {
+  font-family: 'Allison Script', 'Segoe Script', cursive;
+  font-size: 4.4cqw; color: #008000; line-height: 1; white-space: nowrap;
+  transform: rotate(-4deg); margin-top: -0.9cqw;
+}
+
+/* ==========================================================================
+   INTERNSHIP CERTIFICATE (Adeeb Technology Hub)
+   ========================================================================== */
+.intern-cert-scope .certificate {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 297 / 210;
+  background: #fff;
+  overflow: hidden;
+  font-family: 'Arial Narrow', Arial, Helvetica, sans-serif;
+  color: #1c2b39;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.intern-cert-scope .certificate > div { position: absolute; }
+.intern-cert-scope .cert-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; }
+.intern-cert-scope .cert-serial { top: 7.4cqw; left: 8.5cqw; font-size: 1.6cqw; white-space: nowrap; }
+.intern-cert-scope .cert-serial .serial-value { border-bottom: 0.16cqw dashed #555; padding: 0 0.5cqw; font-weight: 700; }
+.intern-cert-scope .cert-logos {
+  top: 4.6cqw; left: 0; right: 0;
+  display: flex; justify-content: center; gap: 1.4cqw;
+}
+.intern-cert-scope .cert-logos img { height: 8.4cqw; width: 8.4cqw; object-fit: contain; }
+.intern-cert-scope .cert-institute {
+  top: 13.0cqw; left: 3cqw; right: 3cqw; text-align: center;
+  font-family: 'Jaguar jugglers', 'Arial Narrow', Arial, sans-serif;
+  font-size: 6.8cqw; letter-spacing: 0.02em; line-height: 1.05;
+  white-space: nowrap; overflow: hidden;
+}
+.intern-cert-scope .cert-tagline {
+  top: 19.8cqw; left: 8cqw; right: 8cqw; text-align: center;
+  font-size: 1.22cqw; font-weight: 400; letter-spacing: 0.13em;
+  white-space: nowrap; overflow: hidden;
+}
+.intern-cert-scope .cert-banner {
+  top: 23.0cqw; left: 50%; transform: translateX(-50%); width: 40cqw;
+}
+.intern-cert-scope .cert-banner img { width: 100%; display: block; }
+.intern-cert-scope .cert-banner .banner-text {
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center; text-align: center;
+  font-size: 2.35cqw; font-weight: 800; letter-spacing: 0.05em;
+  white-space: nowrap; overflow: hidden; padding: 0 6cqw;
+}
+.intern-cert-scope .cert-presented {
+  top: 30.0cqw; left: 14cqw; right: 14cqw; text-align: center;
+  font-size: 1.75cqw; letter-spacing: 0.04em; white-space: nowrap; overflow: hidden;
+}
+.intern-cert-scope .cert-name {
+  top: 33.3cqw; left: 12cqw; right: 12cqw; height: 8.2cqw;
+  display: flex; align-items: center; justify-content: center; text-align: center;
+  font-family: 'Poor Richard', Georgia, serif;
+  font-size: 5.7cqw; line-height: 1.05; white-space: nowrap; overflow: hidden;
+}
+.intern-cert-scope .cert-name-line { top: 41.0cqw; left: 19cqw; right: 19cqw; height: 0.14cqw; }
+.intern-cert-scope .cert-desc {
+  top: 42.5cqw; left: 11.5cqw; right: 11.5cqw; text-align: center;
+  font-size: 1.6cqw; line-height: 1.38; color: #222; overflow-wrap: anywhere;
+}
+.intern-cert-scope .cert-desc b { color: #111; }
+.intern-cert-scope .cert-date { top: 55.2cqw; left: 15.5cqw; width: 19cqw; text-align: center; }
+.intern-cert-scope .cert-date .date-label { font-size: 1.48cqw; font-weight: 800; letter-spacing: 0.05em; }
+.intern-cert-scope .cert-date .date-line { height: 0.14cqw; margin: 0.7cqw 0; }
+.intern-cert-scope .cert-date .date-value { font-size: 1.35cqw; color: #111; white-space: nowrap; overflow: hidden; }
+.intern-cert-scope .cert-qr { top: 51.8cqw; left: 50%; transform: translateX(-50%); width: 12.6cqw; text-align: center; }
+.intern-cert-scope .cert-qr img {
+  width: 10.6cqw; height: 10.6cqw; display: block; margin: 0 auto;
+  border: 0.14cqw solid #f58220; border-radius: 0.5cqw; background: #fff; padding: 0.35cqw;
+}
+.intern-cert-scope .cert-qr .qr-label {
+  font-size: 0.98cqw; font-weight: 700; color: #111; letter-spacing: 0.03em;
+  margin-top: 0.55cqw; white-space: nowrap; overflow: hidden; text-align: center;
+}
+.intern-cert-scope .cert-sign { top: 55.0cqw; right: 12.5cqw; width: 24cqw; text-align: center; }
+.intern-cert-scope .cert-sign .sign-name { font-size: 1.7cqw; font-weight: 800; white-space: nowrap; overflow: hidden; }
+.intern-cert-scope .cert-sign .sign-title { font-size: 0.98cqw; font-weight: 700; letter-spacing: 0.05em; white-space: nowrap; overflow: hidden; }
+.intern-cert-scope .cert-sign .sign-line { height: 0.14cqw; margin: 0.55cqw 0 0.2cqw; }
+.intern-cert-scope .cert-sign .signature {
+  font-family: 'Allison Script', 'Segoe Script', cursive;
+  font-size: 3.0cqw; line-height: 1; white-space: nowrap;
+  transform: rotate(-4deg); margin-top: -0.9cqw;
+}

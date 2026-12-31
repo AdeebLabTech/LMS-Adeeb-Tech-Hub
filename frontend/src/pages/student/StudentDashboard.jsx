@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
-import { useLoadingGifUrl } from '../../services/loadingGif';
+import { useLoadingGifUrl, DEFAULT_LOADING_GIF } from '../../services/loadingGif';
+import Loader from '../../components/ui/Loader';
 import { useSelector } from 'react-redux';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Link, useNavigate } from 'react-router-dom';
@@ -28,7 +29,7 @@ import DiscussionRoomCard from '../../components/dashboard/DiscussionRoomCard';
 import WorkspaceRestrictedBanner from '../../components/dashboard/WorkspaceRestrictedBanner';
 import StatCard from '../../components/ui/StatCard';
 import Badge from '../../components/ui/Badge';
-import { enrollmentAPI, feeAPI, assignmentAPI, liveClassAPI, chatAPI, settingsAPI, attendanceAPI } from '../../services/api';
+import { enrollmentAPI, feeAPI, assignmentAPI, liveClassAPI, chatAPI, settingsAPI, attendanceAPI, certificateAPI } from '../../services/api';
 import Modal from '../../components/ui/Modal'; // Assuming Modal component exists
 import { getCourseIcon, getCourseColor, getCourseStyle } from '../../utils/courseIcons';
 import { formatDate } from '../../utils/dateFormatter';
@@ -279,8 +280,12 @@ const StudentDashboard = () => {
         if (!dashboardLoaded.current) setIsLoading(true);
         setLoadError(null);
         try {
-            const [enrollmentResult, chatResult, feeResult, assignmentResult] = await Promise.allSettled([
-                enrollmentAPI.getMy(), chatAPI.getStudentCourses(), feeAPI.getMy(), assignmentAPI.getMy(),
+            const [enrollmentResult, chatResult, feeResult, assignmentResult, certResult] = await Promise.allSettled([
+                enrollmentAPI.getMy(),
+                chatAPI.getStudentCourses(),
+                feeAPI.getMy(),
+                assignmentAPI.getMy(),
+                certificateAPI.getMy(),
             ]);
             // A failed request must not look like zero fees or zero assignments.
             for (const result of [enrollmentResult, feeResult, assignmentResult]) {
@@ -377,6 +382,19 @@ const StudentDashboard = () => {
             // Sort by due date (soonest first)
             setPendingAssignments(activeAssignments.sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate)));
 
+            // Count assigned offer letters (interns only)
+            let myOfferLetters = [];
+            if (role === 'intern' && certResult.status === 'fulfilled') {
+                const allCerts = certResult.value.data?.allCertificates || certResult.value.data?.certificates || [];
+                myOfferLetters = allCerts.filter(
+                    (c) =>
+                        c?.certificateLink &&
+                        (Boolean(c?.isOfferLetter) ||
+                            c?.template === 'internship-offer-letter' ||
+                            (typeof c?.certificateLink === 'string' && /\/offer[-_]?letter/i.test(c.certificateLink)))
+                );
+            }
+
             // Build stats
             setStats([
                 {
@@ -403,6 +421,20 @@ const StudentDashboard = () => {
                     iconColor: 'text-primary',
                     onClick: () => navigate(`/${role}/courses`, { state: { activeTab: 'completed' } })
                 },
+                ...(role === 'intern'
+                    ? [{
+                        title: 'Offer Letters',
+                        value: myOfferLetters.length.toString(),
+                        icon: FileText,
+                        iconBg: 'bg-emerald-50 dark:bg-emerald-900/20',
+                        iconColor: 'text-emerald-600 dark:text-emerald-400',
+                        onClick: () => navigate(`/${role}/courses`, {
+                            state: {
+                                activeTab: courses.some(c => !c.isCompleted) ? 'enrolled' : 'completed',
+                            },
+                        }),
+                    }]
+                    : []),
                 {
                     title: 'Fee Pending',
                     value: totalPendingAmount > 0 ? `Rs ${totalPendingAmount.toLocaleString()}` : t('dashboard.allClear'),
@@ -445,7 +477,11 @@ const StudentDashboard = () => {
     if (isLoading) {
         return (
             <div className="flex flex-col items-center justify-center h-64 gap-3">
-                <img src={loadingGifUrl} alt="Loading" className="w-32 h-32 sm:w-40 sm:h-40 object-contain" />
+                {loadingGifUrl && loadingGifUrl !== DEFAULT_LOADING_GIF ? (
+                    <img src={loadingGifUrl} alt="Loading" className="w-32 h-32 sm:w-40 sm:h-40 object-contain" />
+                ) : (
+                    <Loader size="md" message="Loading..." />
+                )}
             </div>
         );
     }
@@ -564,7 +600,7 @@ const StudentDashboard = () => {
                 />
 
                 {/* Stats Grid */}
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                <div className={`grid grid-cols-2 ${role === 'intern' ? 'lg:grid-cols-5' : 'lg:grid-cols-4'} gap-3 sm:gap-4`}>
                     {stats.map((stat, index) => (
                         <motion.div
                             key={stat.title}

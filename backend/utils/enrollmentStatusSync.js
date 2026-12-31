@@ -28,6 +28,16 @@ const parsePassoutDay = (passoutDate) => {
     return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
 };
 
+const isOfferLetterCertificate = (cert) => {
+    if (!cert) return false;
+    if (cert.template === 'internship-offer-letter') return true;
+    const link = typeof cert.certificateLink === 'string' ? cert.certificateLink : '';
+    if (/\/offer[-_]?letter/i.test(link)) return true;
+    const hasCompletionLink = /\/(student|internship|custom)-/i.test(link);
+    if (cert.course && !cert.template && !cert.passoutDate && !hasCompletionLink) return true;
+    return false;
+};
+
 const isPassoutDateReached = (passoutDate) => {
     const day = parsePassoutDay(passoutDate);
     if (!day) return true;
@@ -46,6 +56,10 @@ const syncEnrollmentStatusesForCertificates = async (certificates) => {
     const results = [];
 
     for (const cert of certificates || []) {
+        // Offer letters are start-of-internship documents and must never mark
+        // an enrollment as completed.
+        if (isOfferLetterCertificate(cert)) continue;
+
         const courseId = cert.course?._id || cert.course;
         const userId = cert.user?._id || cert.user;
         if (!courseId || !userId) continue;
@@ -80,12 +94,13 @@ const syncEnrollmentStatusesForCertificates = async (certificates) => {
  */
 const syncAllCertificateEnrollments = async () => {
     const certificates = await Certificate.find({ course: { $ne: null } })
-        .select('user course passoutDate issuedAt');
+        .select('user course passoutDate issuedAt certificateLink');
     if (certificates.length === 0) return [];
     return syncEnrollmentStatusesForCertificates(certificates);
 };
 
 module.exports = {
+    isOfferLetterCertificate,
     isPassoutDateReached,
     syncEnrollmentStatusesForCertificates,
     syncAllCertificateEnrollments

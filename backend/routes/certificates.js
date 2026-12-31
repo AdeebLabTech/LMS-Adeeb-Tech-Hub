@@ -12,6 +12,7 @@ const Assignment = require('../models/Assignment');
 const DailyTask = require('../models/DailyTask');
 const Test = require('../models/Test');
 const {
+    isOfferLetterCertificate,
     isPassoutDateReached,
     syncEnrollmentStatusesForCertificates
 } = require('../utils/enrollmentStatusSync');
@@ -34,6 +35,9 @@ router.get('/my', protect, async (req, res) => {
         // Course completion sirf passoutDate aane par hoti hai — is se pehle
         // enrollment 'enrolled' rehti hai taake live classes / logs chalte rahein.
         for (const cert of certificates) {
+            // Offer letters are start-of-internship documents: never create or
+            // complete enrollments from them.
+            if (isOfferLetterCertificate(cert)) continue;
             if (cert.course) {
                 const existing = await Enrollment.findOne({ user: req.user.id, course: cert.course._id });
                 if (!existing) {
@@ -52,7 +56,9 @@ router.get('/my', protect, async (req, res) => {
         }
 
         // Only the certificate document is delayed — hide until passoutDate arrives
-        const visibleCertificates = certificates.filter(cert => isPassoutDateReached(cert.passoutDate));
+        const visibleCertificates = certificates.filter(
+            cert => isOfferLetterCertificate(cert) || isPassoutDateReached(cert.passoutDate)
+        );
 
         res.json({ success: true, certificates: visibleCertificates });
     } catch (error) {
@@ -778,8 +784,8 @@ router.delete('/:id', protect, requireScreenAccess('certificate_management'), as
             return res.status(404).json({ success: false, message: 'Certificate not found' });
         }
 
-        // Revert enrollment status only if there's a course associated
-        if (certificate.course) {
+        // Revert enrollment status only when deleting a real completion certificate
+        if (certificate.course && !isOfferLetterCertificate(certificate)) {
             await Enrollment.findOneAndUpdate(
                 { user: certificate.user, course: certificate.course },
                 { status: 'enrolled', completedAt: null }

@@ -23,6 +23,7 @@
  */
 
 import { supabase } from '../../utils/supabase';
+import { toMonthsDuration } from '../../utils/duration';
 import {
     ok,
     fail,
@@ -213,6 +214,79 @@ function isPassoutDateReached(passoutDate) {
 }
 
 /**
+ * An Offer Letter is handed out at the START of an internship; the completion
+ * certificate at the END. Offer letters are their own document: they never
+ * carry a completion date and never touch enrollment status / fees.
+ */
+function isOfferLetterTemplate(template) {
+    return template === 'internship-offer-letter';
+}
+
+function isOfferLetterLink(link) {
+    return typeof link === 'string' && /\/offer[-_]?letter/i.test(link);
+}
+
+/**
+ * Identify an offer letter row even when the `template` column has not been
+ * migrated yet (falls back to the uploaded PDF path `/offer-letter-*.pdf`, or
+ * an unmigrated course row with no passoutDate that is not a student/internship
+ * completion PDF — e.g. if an offer letter was previously regenerated while
+ * misclassified as `teacher`).
+ */
+function isOfferLetterRow(row) {
+    if (!row) return false;
+    if (isOfferLetterTemplate(row.template)) return true;
+    if (isOfferLetterLink(row.certificateLink)) return true;
+    const hasCompletionLink =
+        typeof row.certificateLink === 'string' &&
+        /\/(student|internship|custom)-/i.test(row.certificateLink);
+    if (row.course && !row.template && !row.passoutDate && !hasCompletionLink) {
+        return true;
+    }
+    return false;
+}
+
+function isMissingColumnError(error, columnName) {
+    if (!error) return false;
+    const text = `${error.message || ''} ${error.details || ''} ${error.hint || ''}`.toLowerCase();
+    const isColError = error.code === '42703' || error.code === 'PGRST204' || /column|schema cache/.test(text);
+    return isColError && text.includes(columnName.toLowerCase());
+}
+
+/**
+ * Fetch existing certificates for a (user, course) pair without failing if the
+ * `template` column (migration 0004) has not been added to Supabase yet.
+ */
+async function fetchCourseCertificates(userId, courseId) {
+    const first = await supabase
+        .from('certificates')
+        .select('_id, course, passoutDate, template, certificateLink')
+        .eq('user', str(userId))
+        .eq('course', str(courseId))
+        .limit(20);
+
+    if (!first.error) return first.data || [];
+
+    if (isMissingColumnError(first.error, 'template')) {
+        const { data: fallbackRows } = await run(
+            supabase
+                .from('certificates')
+                .select('_id, course, passoutDate, certificateLink')
+                .eq('user', str(userId))
+                .eq('course', str(courseId))
+                .limit(20)
+        );
+        return fallbackRows || [];
+    }
+
+    throw fail(first.error.message || 'Database error', first.error.status || 400, {
+        code: first.error.code,
+        details: first.error.details,
+        hint: first.error.hint,
+    });
+}
+
+/**
  * Sync linked enrollment statuses for the provided certificates:
  *   - passoutDate reached → 'completed'
  *   - passoutDate still in future & enrollment 'completed' → revert to 'enrolled'
@@ -221,6 +295,9 @@ async function syncEnrollmentStatusesForCertificates(certificates) {
     const results = [];
 
     for (const cert of certificates || []) {
+        // Offer letters never mark an enrollment as completed.
+        if (isOfferLetterRow(cert)) continue;
+
         const courseId = refId(cert?.course);
         const userId = refId(cert?.user);
         if (!courseId || !userId) continue;
@@ -320,18 +397,27 @@ function gradeFromPercentage(pct) {
  */
 async function writeTolerant(runFn, payload, optionalKeys, message) {
     let current = payload;
-    for (let attempt = 0; attempt < 2; attempt++) {
+    const maxAttempts = optionalKeys.length + 1;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
         const { data, error } = await runFn(current);
         if (!error) return data;
 
         const text = `${error.message || ''} ${error.details || ''} ${error.hint || ''}`.toLowerCase();
-        const missing = optionalKeys.filter((key) => text.includes(key));
-        const schemaIssue = error.code === 'PGRST204' || /column|schema cache/.test(text);
+        const missing = optionalKeys.filter((key) => key in current && text.includes(key));
+        const schemaIssue = error.code === '42703' || error.code === 'PGRST204' || /column|schema cache/.test(text);
 
-        if (attempt === 0 && schemaIssue && missing.length) {
+        if (attempt < optionalKeys.length && schemaIssue && missing.length) {
             current = { ...current };
             missing.forEach((key) => delete current[key]);
             continue;
+        }
+
+        if (error.code === '23505' && text.includes('idx_certificates_user_course')) {
+            throw fail(
+                'Supabase mein purana unique index (idx_certificates_user_course) laga hua hai. Offer Letter aur Certificate dono ek saath save karne ke liye Supabase SQL Editor mein migration 0005_offer_letter_documents.sql ek dafa run karein.',
+                409,
+                { code: error.code, details: error.details, hint: error.hint }
+            );
         }
 
         throw fail(message, error.status || 400, {
@@ -384,6 +470,9 @@ export const certificateAPI = {
         for (const cert of list) {
             const courseId = refId(cert.course);
             if (!courseId) continue;
+            // Offer letters are assigned at the start of the internship — they
+            // must never create an enrollment or complete one.
+            if (isOfferLetterRow(cert)) continue;
 
             if (!enrollmentMap.has(courseId)) {
                 const released = isPassoutDateReached(cert.passoutDate);
@@ -417,10 +506,16 @@ export const certificateAPI = {
         // (completion certificates stay hidden), while `allCertificates` also
         // carries the not-yet-released rows so the portal can still surface an
         // assigned offer letter straight away.
-        const allCertificates = list.map((cert) => ({
-            ...cert,
-            released: isPassoutDateReached(cert.passoutDate),
-        }));
+        const allCertificates = list.map((cert) => {
+            const offer = isOfferLetterRow(cert);
+            return {
+                ...cert,
+                isOfferLetter: offer,
+                // Offer letters are visible the moment the admin assigns them
+                // (start of the internship); completion certificates stay gated.
+                released: offer || isPassoutDateReached(cert.passoutDate),
+            };
+        });
         const visibleCertificates = allCertificates.filter((cert) => cert.released);
         return ok({ success: true, certificates: visibleCertificates, allCertificates });
     },
@@ -443,7 +538,7 @@ export const certificateAPI = {
         const list = requests || [];
 
         await Promise.all([
-            attachPicked(list, 'user', 'users', ['name', 'email', 'rollNo', 'photo', 'role', 'cnic']),
+            attachPicked(list, 'user', 'users', ['name', 'email', 'rollNo', 'photo', 'role', 'cnic', 'gender']),
             attachPicked(list, 'course', 'courses', ['title', 'description', 'location']),
             attachPicked(list, 'teacher', 'users', ['name', 'email']),
         ]);
@@ -558,6 +653,39 @@ export const certificateAPI = {
         }
 
         const ts = nowISO();
+        const isOfferLetter = isOfferLetterTemplate(template);
+
+        // Which documents already exist for this intern + course?
+        const rows = await fetchCourseCertificates(reqDoc.user, reqDoc.course);
+        const existingOffer = rows.find((r) => isOfferLetterRow(r));
+        const existingCert = rows.find((r) => !isOfferLetterRow(r));
+        if (!isOfferLetter && existingCert) {
+            throw fail('Certificate already issued for this student', 400);
+        }
+
+        // Re-issuing an offer letter refreshes the existing row (no duplicate).
+        if (isOfferLetter && existingOffer) {
+            const offerPatch = {
+                rollNo: rollNo || targetUser.rollNo,
+                skills: skills || reqDoc.skills,
+                duration: duration || reqDoc.duration,
+                certificateLink: certificateLink ?? null,
+                type: type ?? null,
+                template,
+                passoutDate: null, // never a completion date
+                updatedAt: ts,
+            };
+            const [updated] = (await writeTolerant(
+                (p) => supabase.from('certificates').update(p).eq('_id', existingOffer._id).select(),
+                offerPatch,
+                ['type', 'template'],
+                'Failed to issue offer letter'
+            )) || [];
+            // Keep the request pending: the completion certificate still has to
+            // be approved separately once the internship is over.
+            return ok({ success: true, certificate: updated, reissued: true });
+        }
+
         const certRow = {
             _id: newId(),
             user: reqDoc.user,
@@ -565,7 +693,8 @@ export const certificateAPI = {
             rollNo: rollNo || targetUser.rollNo,
             skills: skills || reqDoc.skills,
             duration: duration || reqDoc.duration,
-            passoutDate: passoutDate || reqDoc.passoutDate || null,
+            // Offer letters are start-of-internship documents: no completion date.
+            passoutDate: isOfferLetter ? null : (passoutDate || reqDoc.passoutDate || null),
             certificateLink: certificateLink ?? null,
             type: type ?? null,
             template: template ?? null,
@@ -580,22 +709,26 @@ export const certificateAPI = {
             (patch) => supabase.from('certificates').insert(patch).select(),
             certRow,
             ['type', 'template'],
-            'Failed to issue certificate'
+            isOfferLetter ? 'Failed to issue offer letter' : 'Failed to issue certificate'
         )) || [];
 
-        await run(
-            supabase
-                .from('certificaterequests')
-                .update({ status: 'issued', updatedAt: nowISO() })
-                .eq('_id', reqDoc._id)
-        );
+        // The request stays `pending` for offer letters so the completion
+        // certificate can still be approved from it after the internship.
+        if (!isOfferLetter) {
+            await run(
+                supabase
+                    .from('certificaterequests')
+                    .update({ status: 'issued', updatedAt: nowISO() })
+                    .eq('_id', reqDoc._id)
+            );
 
-        await syncEnrollmentStatusesForCertificates([{
-            user: reqDoc.user,
-            course: reqDoc.course,
-            passoutDate: certificate?.passoutDate,
-            issuedAt: certificate?.issuedAt,
-        }]);
+            await syncEnrollmentStatusesForCertificates([{
+                user: reqDoc.user,
+                course: reqDoc.course,
+                passoutDate: certificate?.passoutDate,
+                issuedAt: certificate?.issuedAt,
+            }]);
+        }
 
         return ok({ success: true, certificate });
     },
@@ -645,7 +778,7 @@ export const certificateAPI = {
             run(
                 supabase
                     .from('certificates')
-                    .select('_id, user, course, passoutDate, skills, duration, rollNo, certificateLink, issuedAt')
+                    .select('*')
             ),
             run(supabase.from('fees').select('user, course, installments')),
             runCount(
@@ -673,7 +806,7 @@ export const certificateAPI = {
             const { data: users } = await run(
                 supabase
                     .from('users')
-                    .select('_id, name, email, phone, photo, rollNo, role, cnic')
+                    .select('_id, name, email, phone, photo, rollNo, role, cnic, gender')
                     .in('_id', userIds)
             );
             for (const u of users || []) userMap.set(str(u._id), u);
@@ -689,19 +822,31 @@ export const certificateAPI = {
         }
 
         const certByCourseUser = new Map();
+        const offerByCourseUser = new Map();
         for (const c of certificates) {
             const cid = refId(c.course);
             const uid = refId(c.user);
             if (!cid || !uid) continue;
-            certByCourseUser.set(`${cid}:${uid}`, {
+            const offer = isOfferLetterRow(c);
+            const mapped = {
                 _id: c._id,
+                user: c.user,
+                course: c.course,
                 passoutDate: c.passoutDate,
                 skills: c.skills,
                 duration: c.duration,
                 rollNo: c.rollNo,
                 certificateLink: c.certificateLink,
+                type: c.type ?? null,
+                template: c.template ?? null,
+                isOfferLetter: offer,
                 issuedAt: c.issuedAt,
-            });
+            };
+            if (offer) {
+                offerByCourseUser.set(`${cid}:${uid}`, mapped);
+            } else {
+                certByCourseUser.set(`${cid}:${uid}`, mapped);
+            }
         }
 
         const feeByUserCourse = new Map();
@@ -733,12 +878,15 @@ export const certificateAPI = {
                     const verifiedChallans = Math.max(feeVerifiedChallans, enrollmentVerifiedChallans);
 
                     const cert = certByCourseUser.get(`${cid}:${uid}`) || null;
+                    const offerLetter = offerByCourseUser.get(`${cid}:${uid}`) || null;
 
                     return {
                         ...student,
                         enrollmentStatus: e.status,
                         certificateIssued: !!cert,
                         certificate: cert,
+                        offerLetterIssued: !!offerLetter,
+                        offerLetter,
                         verifiedChallans,
                     };
                 })
@@ -770,15 +918,15 @@ export const certificateAPI = {
         const uid = str(userId);
         const cid = str(courseId);
 
-        const { data: existing } = await run(
-            supabase
-                .from('certificates')
-                .select('_id')
-                .eq('user', uid)
-                .eq('course', cid)
-                .limit(1)
-        );
-        if (existing && existing.length) {
+        const isOfferLetter = isOfferLetterTemplate(template);
+        const rows = await fetchCourseCertificates(uid, cid);
+        const existingOffer = rows.find((r) => isOfferLetterRow(r));
+        const existingCert = rows.find((r) => !isOfferLetterRow(r));
+
+        // Offer letters are their own document: neither a completion certificate
+        // nor an earlier offer letter may block assigning one. The completion
+        // certificate itself stays one-per-(user, course).
+        if (!isOfferLetter && existingCert) {
             throw fail('Certificate already issued', 400);
         }
 
@@ -810,34 +958,59 @@ export const certificateAPI = {
             );
         }
 
-        // Calculate duration — fallback to fee installment start month, then '3 Months'
-        let duration = '';
-        const startDate = new Date(course.startDate);
-        const endDate = new Date(course.endDate);
-        if (!Number.isNaN(startDate.getTime()) && !Number.isNaN(endDate.getTime())) {
-            duration = `${startDate.toLocaleDateString('en-US', { month: 'short', year: 'numeric' })} - ${endDate.toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}`;
-        } else {
-            try {
-                const { data: feeRows } = await run(
-                    supabase
-                        .from('fees')
-                        .select('installments')
-                        .eq('user', uid)
-                        .eq('course', cid)
-                        .limit(1)
-                );
-                const feeRecord = feeRows?.[0];
-                if (Array.isArray(feeRecord?.installments) && feeRecord.installments.length > 0) {
-                    duration = calcMonthsBetween(feeRecord.installments[0].dueDate, new Date()) || '3 Months';
-                } else {
+        // Use admin-supplied duration if provided; fallback to fee installment start month, then '3 Months'
+        let duration = str(data.duration || '').trim();
+        if (!duration) {
+            const startDate = new Date(course.startDate);
+            const endDate = new Date(course.endDate);
+            if (!Number.isNaN(startDate.getTime()) && !Number.isNaN(endDate.getTime())) {
+                duration = `${startDate.toLocaleDateString('en-US', { month: 'short', year: 'numeric' })} - ${endDate.toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}`;
+            } else {
+                try {
+                    const { data: feeRows } = await run(
+                        supabase
+                            .from('fees')
+                            .select('installments')
+                            .eq('user', uid)
+                            .eq('course', cid)
+                            .limit(1)
+                    );
+                    const feeRecord = feeRows?.[0];
+                    if (Array.isArray(feeRecord?.installments) && feeRecord.installments.length > 0) {
+                        duration = calcMonthsBetween(feeRecord.installments[0].dueDate, new Date()) || '3 Months';
+                    } else {
+                        duration = '3 Months';
+                    }
+                } catch {
                     duration = '3 Months';
                 }
-            } catch {
-                duration = '3 Months';
             }
         }
 
         const ts = nowISO();
+
+        // Re-issuing an offer letter refreshes the existing row instead of
+        // inserting a duplicate (the portal only ever needs one per course).
+        if (isOfferLetter && existingOffer) {
+            const offerPatch = {
+                rollNo: finalRollNo,
+                skills: skills || course.title,
+                duration,
+                certificateLink: certificateLink ?? null,
+                type: type ?? null,
+                template,
+                passoutDate: null, // never a completion date
+                updatedAt: ts,
+            };
+            const [updated] = (await writeTolerant(
+                (p) => supabase.from('certificates').update(p).eq('_id', existingOffer._id).select(),
+                offerPatch,
+                ['type', 'template'],
+                'Failed to issue offer letter'
+            )) || [];
+            return ok({ success: true, certificate: updated, reissued: true });
+        }
+
         const certRow = {
             _id: newId(),
             user: uid,
@@ -845,7 +1018,9 @@ export const certificateAPI = {
             rollNo: finalRollNo,
             skills: skills || course.title,
             duration,
-            passoutDate: passoutDate ?? null,
+            // Offer letters have no completion date — they must not gate or
+            // complete the enrollment / fee lifecycle in any way.
+            passoutDate: isOfferLetter ? null : (passoutDate ?? null),
             certificateLink: certificateLink ?? null,
             type: type ?? null,
             template: template ?? null,
@@ -860,15 +1035,17 @@ export const certificateAPI = {
             (patch) => supabase.from('certificates').insert(patch).select(),
             certRow,
             ['type', 'template'],
-            'Failed to issue certificate'
+            isOfferLetter ? 'Failed to issue offer letter' : 'Failed to issue certificate'
         )) || [];
 
-        await syncEnrollmentStatusesForCertificates([{
-            user: uid,
-            course: cid,
-            passoutDate: certificate?.passoutDate,
-            issuedAt: certificate?.issuedAt,
-        }]);
+        if (!isOfferLetter) {
+            await syncEnrollmentStatusesForCertificates([{
+                user: uid,
+                course: cid,
+                passoutDate: certificate?.passoutDate,
+                issuedAt: certificate?.issuedAt,
+            }]);
+        }
 
         return ok({ success: true, certificate }, 201);
     },
@@ -903,7 +1080,7 @@ export const certificateAPI = {
             'Failed to update certificate'
         )) || [];
 
-        if (certificate?.course) {
+        if (certificate?.course && !isOfferLetterRow(existing)) {
             await syncEnrollmentStatusesForCertificates([{
                 user: certificate.user,
                 course: certificate.course,
@@ -928,7 +1105,7 @@ export const certificateAPI = {
             'Certificate not found'
         );
 
-        if (certificate?.course) {
+        if (certificate?.course && !isOfferLetterRow(certificate)) {
             await run(
                 supabase
                     .from('enrollments')
@@ -1116,7 +1293,7 @@ export const certificateAPI = {
                 for (const cert of userCerts) {
                     if (!cert.user) continue;
 
-                    let displayDuration = cert.duration;
+                    let displayDuration = toMonthsDuration(cert.duration);
                     if (!cert.duration || String(cert.duration).includes('Invalid')) {
                         const feeRecord = feeByUserCourse.get(`${uid}:${refId(cert.course)}`);
                         if (Array.isArray(feeRecord?.installments) && feeRecord.installments.length > 0) {

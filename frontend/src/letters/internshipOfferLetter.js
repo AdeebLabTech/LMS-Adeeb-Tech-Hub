@@ -41,7 +41,9 @@ export function renderInternshipOfferLetter(d, mount) {
         const left = el('div', 'sign-col');
         left.appendChild(el('div', 'sig-space'));
         left.appendChild(el('div', 'sign-line'));
-        left.appendChild(el('div', 'nm', d.internName || ''));
+        const internNm = el('div', 'nm', d.internName || '');
+        internNm.style.fontWeight = '800'; // intern name stays bold
+        left.appendChild(internNm);
         left.appendChild(el('div', '', d.internTitle || ''));
         const dt = el('p', 'sig-line');
         dt.style.textAlign = 'left';
@@ -56,7 +58,9 @@ export function renderInternshipOfferLetter(d, mount) {
         sig.style.color = d.signatureColor || '#008000';
         right.appendChild(sig);
         right.appendChild(el('div', 'sign-line'));
-        right.appendChild(el('div', 'nm', d.signatoryName || ''));
+        const signatoryNm = el('div', 'nm', d.signatoryName || '');
+        signatoryNm.style.fontWeight = '800'; // CEO / signatory name stays bold
+        right.appendChild(signatoryNm);
         right.appendChild(el('div', '', d.signatoryTitle || ''));
         right.appendChild(el('div', '', d.signatoryCompany || ''));
         grid.appendChild(right);

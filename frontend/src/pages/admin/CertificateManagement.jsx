@@ -8,14 +8,22 @@ import Loader, { ButtonLoader } from '../../components/ui/Loader';
 import Badge from '../../components/ui/Badge';
 import Modal from '../../components/ui/Modal';
 import CertificatePreview from '../../components/certificates/CertificatePreview';
+import CustomCertificatePreview from '../../components/certificates/CustomCertificatePreview';
+import CustomCertificateFields from '../../components/certificates/CustomCertificateFields';
+import {
+    buildCustomCertData,
+    generateCustomCertificatePdfUrl,
+} from '../../components/certificates/renderCustomCertificate';
 import { courseAPI, enrollmentAPI, certificateAPI } from '../../services/api';
 import {
-    CERT_TYPES, certTypeForRole, defaultTemplateFor, buildCertificateLetterData, templateLabelFor,
+    CERT_TYPES, certTypeForRole, defaultTemplateFor, buildCertificateLetterData,
 } from '../../letters/certificateTemplates';
 import { generateCertificatePdfUrl } from '../../letters/generateCertificate';
 import { LETTER_LABELS } from '../../letters/index';
 import { loadLetterDefaults, DEFAULTS as LETTER_DEFAULTS } from '../../letters/letterDefaults';
 import { formatDate } from '../../utils/dateFormatter';
+import { toMonthsDuration } from '../../utils/duration';
+import InternshipOfferLetterPanel from '../../components/letters/InternshipOfferLetterPanel';
 import AssignScreenButton from '../../components/admin/AssignScreenButton';
 import PageHeader from '../../components/shared/PageHeader';
 import Reveal from '../../components/shared/Reveal';
@@ -27,7 +35,13 @@ import AnimatedNumber from '../../components/ui/AnimatedNumber';
  * Legacy rows have no stored type, so fall back to "no course = teacher"
  * and finally to the holder's role.
  */
+const isOfferLetterCert = (certificate) =>
+    Boolean(certificate?.isOfferLetter) ||
+    certificate?.template === 'internship-offer-letter' ||
+    (typeof certificate?.certificateLink === 'string' && /\/offer-letter-/i.test(certificate.certificateLink));
+
 const resolveCertType = (certificate, user) => {
+    if (isOfferLetterCert(certificate)) return 'internship';
     if (certificate?.type) return certificate.type;
     if (certificate && !certificate.course) return 'teacher';
     return certTypeForRole(user?.role || user?.type);
@@ -37,7 +51,6 @@ const CertificateManagement = () => {
     const { user } = useSelector((state) => state.auth);
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedCities, setSelectedCities] = useState([]); // Array of strings
-    const [selectedTypes, setSelectedTypes] = useState([]);  // Array of strings
     const [enrollmentStatusFilter, setEnrollmentStatusFilter] = useState('all'); // 'all', 'active', 'completed'
     const [minVerifiedChallans, setMinVerifiedChallans] = useState(0); // 0 = all, N = N or more
     const [certificateStartDate, setCertificateStartDate] = useState('');
@@ -60,7 +73,15 @@ const CertificateManagement = () => {
     const [isLoading, setIsLoading] = useState(true);
     const [isIssuing, setIsIssuing] = useState(false);
     const [isGenerating, setIsGenerating] = useState(false);
-    const [activeSection, setActiveSection] = useState('courses'); // 'courses' | 'teachers'
+    // Top-level filter: 'students' | 'interns' | 'teachers'.
+    // The active value decides whose data is listed underneath.
+    const [activeSection, setActiveSection] = useState('students'); // 'students' | 'interns' | 'teachers'
+
+    // Issue modal document choice: the offer letter (default) or the certificate.
+    const [issueDocType, setIssueDocType] = useState('certificate'); // 'offer-letter' | 'certificate'
+    // Editable offer-letter data (controlled by InternshipOfferLetterPanel).
+    const [issueOfferLetter, setIssueOfferLetter] = useState(null);
+    const [editOfferLetter, setEditOfferLetter] = useState(null);
     const [teacherCertModal, setTeacherCertModal] = useState({ open: false, teacher: null });
     const [teacherCertData, setTeacherCertData] = useState({ rollNo: '', skills: '', duration: '', passoutDate: getLocalDateString(new Date()), selectedCourses: [] });
     const [isBackfilling, setIsBackfilling] = useState(false);
@@ -77,6 +98,10 @@ const CertificateManagement = () => {
         duration: '',
         passoutDate: getLocalDateString(new Date())
     });
+
+    // Custom Certificate Generator state (ported from Exemple folder)
+    const [issueCustomCert, setIssueCustomCert] = useState(null);
+    const [editCustomCert, setEditCustomCert] = useState(null);
 
     // Edit Certificate State
     const [editCertData, setEditCertData] = useState({
@@ -146,10 +171,13 @@ const CertificateManagement = () => {
                     photo: s.photo,
                     role: s.role,
                     cnic: s.cnic,
+                    gender: s.gender,
                     type: s.role === 'intern' ? 'intern' : 'student',
                     enrollmentStatus: s.enrollmentStatus,
                     certificateIssued: s.certificateIssued || false,
                     certificate: s.certificate || null,
+                    offerLetterIssued: s.offerLetterIssued || false,
+                    offerLetter: s.offerLetter || null,
                     verifiedChallans: s.verifiedChallans || 0
                 }));
 
@@ -159,7 +187,7 @@ const CertificateManagement = () => {
                     location: course.location || course.city || 'Unknown',
                     city: course.city || course.location || 'Unknown',
                     targetAudience: course.targetAudience || 'students',
-                    duration: course.duration || '12 weeks',
+                    duration: toMonthsDuration(course.duration) || '3 Months',
                     students: students
                 };
             });
@@ -196,65 +224,125 @@ const CertificateManagement = () => {
     };
 
     const handleOpenApproveModal = (request) => {
+        const certType = certTypeForRole(request.user?.role);
+        const passoutDate = getLocalDateString(new Date());
+        const duration = request.duration || request.course?.duration || '';
+        const skills = request.skills || request.course?.title || '';
         setConfirmModal({
             open: true,
             student: request.user,
             course: request.course,
             request: request
         });
-        setSelectedTemplate(defaultTemplateFor(certTypeForRole(request.user?.role)));
+        setIssueDocType('certificate');
+        setIssueOfferLetter(buildCertificateLetterData({
+            certType: 'internship',
+            template: 'internship-offer-letter',
+            user: request.user || {},
+            course: request.course || {},
+            certificate: { rollNo: request.user?.rollNo || '', duration, skills },
+            defaults: letterDefaults,
+        }));
+        setSelectedTemplate(certType === 'internship' ? 'custom-internship' : 'custom-student');
         setEditData({
             rollNo: request.user?.rollNo || '',
-            skills: request.skills || request.course?.title || '',
-            duration: request.duration || request.course?.duration || '',
-            passoutDate: getLocalDateString(new Date())
+            skills,
+            duration,
+            passoutDate
         });
+        setIssueCustomCert(buildCustomCertData({
+            kind: certType === 'internship' ? 'internship' : 'student',
+            student: request.user || {},
+            course: request.course || {},
+            certificate: {
+                rollNo: request.user?.rollNo || '',
+                skills,
+                duration,
+                passoutDate,
+            },
+        }));
     };
 
-    const handleIssueCertificate = async () => {
+    const handleIssueCertificate = async (mountEl = null) => {
         if (!confirmModal.student || !confirmModal.course) return;
+        const liveMount = mountEl && mountEl.nodeType === 1 ? mountEl : null;
 
-        // Add confirmation to prevent accidental issuance
-        const isApprove = !!confirmModal.request;
-        const confirmMessage = isApprove
-            ? `Generate the certificate PDF for ${confirmModal.student?.name} and APPROVE this request? This will mark the course as COMPLETED.`
-            : `Generate the certificate PDF for ${confirmModal.student?.name} and ISSUE it? This will mark their enrollment as COMPLETED.`;
+        const student = confirmModal.student;
+        const course = confirmModal.course;
+        const certType = certTypeForRole(student.role || student.type);
+        const customKind = certType === 'internship' ? 'internship' : 'student';
+        const isOfferLetter = issueDocType === 'offer-letter' && customKind === 'internship';
 
-        if (!window.confirm(confirmMessage)) return;
+        // Add confirmation for completion certificates (they mark the course as
+        // COMPLETED). Offer Letters issue directly without a confirm popup.
+        if (!isOfferLetter) {
+            const isApprove = !!confirmModal.request;
+            const confirmMessage = isApprove
+                ? `Generate the certificate PDF for ${student?.name} and APPROVE this request? This will mark the course as COMPLETED.`
+                : `Generate the certificate PDF for ${student?.name} and ISSUE it? This will mark their enrollment as COMPLETED.`;
+
+            if (!window.confirm(confirmMessage)) return;
+        }
 
         setIsIssuing(true);
         try {
-            const student = confirmModal.student;
-            const course = confirmModal.course;
-            const certType = certTypeForRole(student.role || student.type);
-            const template = selectedTemplate;
-
-            // 1. Render the letter with this student's details -> PDF -> Storage
-            const letterData = buildCertificateLetterData({
-                certType,
-                template,
-                user: student,
+            const certData = issueCustomCert || buildCustomCertData({
+                kind: customKind,
+                student,
                 course,
                 certificate: {
                     rollNo: editData.rollNo,
                     duration: editData.duration || course.duration || '',
                     skills: editData.skills,
+                    passoutDate: editData.passoutDate,
                 },
-                defaults: letterDefaults,
             });
-            const certificateLink = await generateCertificatePdfUrl({
-                type: template,
-                data: letterData,
-                userId: student._id || student.id,
-                certType,
-            });
+
+            // 1. Render the chosen document -> PDF -> Supabase Storage
+            let certificateLink;
+            let template;
+            if (isOfferLetter) {
+                const offerData = issueOfferLetter || buildCertificateLetterData({
+                    certType: 'internship',
+                    template: 'internship-offer-letter',
+                    user: student,
+                    course,
+                    certificate: {
+                        rollNo: editData.rollNo,
+                        duration: editData.duration || course.duration || '',
+                        skills: editData.skills,
+                    },
+                    defaults: letterDefaults,
+                });
+                certificateLink = await generateCertificatePdfUrl({
+                    type: 'internship-offer-letter',
+                    data: offerData,
+                    userId: student._id || student.id,
+                    certType: 'offer-letter',
+                    mountEl: liveMount,
+                });
+                template = 'internship-offer-letter';
+            } else {
+                certificateLink = await generateCustomCertificatePdfUrl({
+                    kind: customKind,
+                    data: certData,
+                    userId: student._id || student.id,
+                });
+                template = customKind === 'internship' ? 'custom-internship' : 'custom-student';
+            }
+
+            const savedRollNo = editData.rollNo || certData.serialNumber || student.rollNo || '';
+            const savedSkills = customKind === 'internship'
+                ? (certData.course || course.title || course.name || editData.skills)
+                : (certData.skills || certData.course || course.title || course.name || editData.skills);
+            const savedDuration = toMonthsDuration(certData.duration || editData.duration || course?.duration || '') || '';
 
             // 2. Store the generated file against the certificate record
             if (confirmModal.request) {
                 await certificateAPI.approveRequest(confirmModal.request._id, {
-                    rollNo: editData.rollNo,
-                    skills: editData.skills || confirmModal.course?.name || confirmModal.request.course?.title,
-                    duration: editData.duration || confirmModal.course?.duration || '',
+                    rollNo: savedRollNo,
+                    skills: savedSkills,
+                    duration: savedDuration,
                     passoutDate: editData.passoutDate,
                     certificateLink,
                     type: certType,
@@ -264,16 +352,16 @@ const CertificateManagement = () => {
                 await certificateAPI.issue({
                     userId: student._id || student.id,
                     courseId: course._id || course.id,
-                    rollNo: editData.rollNo,
-                    skills: editData.skills || course.title || course.name,
-                    duration: editData.duration || course?.duration || '',
+                    rollNo: savedRollNo,
+                    skills: savedSkills,
+                    duration: savedDuration,
                     passoutDate: editData.passoutDate,
                     certificateLink,
                     type: certType,
                     template
                 });
             }
-            alert('Certificate generated and issued successfully!');
+            alert(`${isOfferLetter ? 'Offer Letter' : 'Certificate'} generated and issued successfully!`);
             fetchAllData();
         } catch (error) {
             console.error('Error issuing certificate:', error);
@@ -281,6 +369,9 @@ const CertificateManagement = () => {
         } finally {
             setIsIssuing(false);
             setConfirmModal({ open: false, student: null, course: null, request: null });
+            setIssueCustomCert(null);
+            setIssueOfferLetter(null);
+            setIssueDocType('certificate');
         }
     };
 
@@ -294,69 +385,144 @@ const CertificateManagement = () => {
         }
     };
 
-    const handleOpenEditCertModal = (student, course) => {
-        const cert = student.certificate;
+    const handleOpenEditCertModal = (student, course, targetDoc = null) => {
+        const cert = targetDoc || student.certificate || student.offerLetter;
+        if (!cert) return;
+        const isOffer = isOfferLetterCert(cert);
+        const resolvedType = resolveCertType(cert, student);
+        const passoutDate = cert?.passoutDate ? getLocalDateString(new Date(cert.passoutDate)) : getLocalDateString(new Date());
+        const skills = cert?.skills || course.title || course.name || '';
+        const duration = cert?.duration || course.duration || '';
+        const rollNo = cert?.rollNo || student.rollNo || '';
+
         setEditCertModal({ open: true, certificate: cert, student, course });
-        setSelectedTemplate(defaultTemplateFor(resolveCertType(cert, student)));
         setEditCertData({
-            rollNo: cert?.rollNo || student.rollNo || '',
-            skills: cert?.skills || course.title || course.name || '',
-            duration: cert?.duration || course.duration || '',
-            passoutDate: cert?.passoutDate ? getLocalDateString(new Date(cert.passoutDate)) : getLocalDateString(new Date())
+            rollNo,
+            skills,
+            duration,
+            passoutDate
         });
-    };
 
-    const handleUpdateCertificate = async () => {
-        if (!editCertModal.certificate?._id) return;
-
-        setIsIssuing(true);
-        try {
-            await certificateAPI.update(editCertModal.certificate._id, editCertData);
-            alert('Certificate updated successfully!');
-            fetchAllData();
-            setEditCertModal({ open: false, certificate: null, student: null, course: null });
-        } catch (error) {
-            console.error('Error updating certificate:', error);
-            alert(error.response?.data?.message || 'Failed to update certificate');
-        } finally {
-            setIsIssuing(false);
+        if (isOffer) {
+            setSelectedTemplate('internship-offer-letter');
+            setEditCustomCert(null);
+            setEditOfferLetter(buildCertificateLetterData({
+                certType: 'internship',
+                template: 'internship-offer-letter',
+                user: student,
+                course: course || {},
+                certificate: { ...cert, rollNo, skills, duration },
+                defaults: letterDefaults,
+            }));
+        } else if (resolvedType !== 'teacher') {
+            setSelectedTemplate(resolvedType === 'internship' ? 'custom-internship' : 'custom-student');
+            setEditOfferLetter(null);
+            setEditCustomCert(buildCustomCertData({
+                kind: resolvedType === 'internship' ? 'internship' : 'student',
+                student,
+                course,
+                certificate: { ...cert, rollNo, skills, duration, passoutDate },
+            }));
+        } else {
+            setSelectedTemplate(defaultTemplateFor('teacher'));
+            setEditCustomCert(null);
+            setEditOfferLetter(null);
         }
     };
 
     /**
      * Re-render the certificate PDF from the current details and swap the
-     * stored file. This replaces the old "paste a certificate link" flow.
+     * stored file. Uses the Exemple Student/Internship generators for
+     * students & interns, and the Experience Letter for teachers.
      */
-    const handleRegenerateCertificate = async () => {
+    const handleRegenerateCertificate = async (mountEl = null) => {
         const cert = editCertModal.certificate;
         const student = editCertModal.student;
         if (!cert || !student) return;
+        const liveMount = mountEl && mountEl.nodeType === 1 ? mountEl : null;
 
         setIsGenerating(true);
         try {
+            const isOffer = isOfferLetterCert(cert);
             const certType = resolveCertType(cert, student);
-            const template = selectedTemplate;
+            let certificateLink;
+            let updatePayload;
 
-            const letterData = buildCertificateLetterData({
-                certType,
-                template,
-                user: student,
-                course: editCertModal.course || {},
-                certificate: { ...cert, ...editCertData },
-                defaults: letterDefaults,
-            });
+            if (isOffer) {
+                const offerData = editOfferLetter || buildCertificateLetterData({
+                    certType: 'internship',
+                    template: 'internship-offer-letter',
+                    user: student,
+                    course: editCertModal.course || {},
+                    certificate: { ...cert, ...editCertData },
+                    defaults: letterDefaults,
+                });
+                certificateLink = await generateCertificatePdfUrl({
+                    type: 'internship-offer-letter',
+                    data: offerData,
+                    userId: cert.user || student._id || student.id,
+                    certType: 'offer-letter',
+                    mountEl: liveMount,
+                });
+                updatePayload = {
+                    ...editCertData,
+                    rollNo: offerData.refNo || editCertData.rollNo,
+                    duration: toMonthsDuration(offerData.duration || editCertData.duration),
+                    skills: offerData.position || editCertData.skills,
+                    passoutDate: null,
+                    certificateLink,
+                    type: 'internship',
+                    template: 'internship-offer-letter',
+                };
+            } else if (certType !== 'teacher') {
+                const customKind = certType === 'internship' ? 'internship' : 'student';
+                const certData = editCustomCert || buildCustomCertData({
+                    kind: customKind,
+                    student,
+                    course: editCertModal.course || {},
+                    certificate: { ...cert, ...editCertData },
+                });
+                const template = customKind === 'internship' ? 'custom-internship' : 'custom-student';
+                certificateLink = await generateCustomCertificatePdfUrl({
+                    kind: customKind,
+                    data: certData,
+                    userId: cert.user || student._id || student.id,
+                });
+                updatePayload = {
+                    ...editCertData,
+                    duration: toMonthsDuration(certData.duration || editCertData.duration),
+                    skills: customKind === 'internship'
+                        ? (certData.course || editCertData.skills)
+                        : (certData.skills || certData.course || editCertData.skills),
+                    certificateLink,
+                    type: certType,
+                    template,
+                };
+            } else {
+                const template = selectedTemplate;
+                const letterData = buildCertificateLetterData({
+                    certType,
+                    template,
+                    user: student,
+                    course: editCertModal.course || {},
+                    certificate: { ...cert, ...editCertData },
+                    defaults: letterDefaults,
+                });
+                certificateLink = await generateCertificatePdfUrl({
+                    type: template,
+                    data: letterData,
+                    userId: cert.user || student._id || student.id,
+                    certType,
+                });
+                updatePayload = { ...editCertData, certificateLink, type: certType, template };
+            }
 
-            const certificateLink = await generateCertificatePdfUrl({
-                type: template,
-                data: letterData,
-                userId: cert.user || student._id || student.id,
-                certType,
-            });
-
-            await certificateAPI.update(cert._id, { ...editCertData, certificateLink, type: certType, template });
-            alert('Certificate regenerated successfully!');
+            await certificateAPI.update(cert._id, updatePayload);
+            alert(isOffer ? 'Offer Letter regenerated successfully!' : 'Certificate regenerated successfully!');
             fetchAllData();
             setEditCertModal({ open: false, certificate: null, student: null, course: null });
+            setEditCustomCert(null);
+            setEditOfferLetter(null);
         } catch (error) {
             console.error('Error regenerating certificate:', error);
             alert(error.response?.data?.message || error.message || 'Failed to regenerate certificate');
@@ -365,12 +531,39 @@ const CertificateManagement = () => {
         }
     };
 
-    const handleDeleteCertificate = async (certificateId) => {
-        if (!window.confirm('Are you sure you want to DELETE this certificate? Once deleted, you will be able to issue it again.')) return;
+    const handleOpenIssueModal = (student, course, docType = null) => {
+        const certType = certTypeForRole(student.role || student.type);
+        const passoutDate = getLocalDateString(new Date());
+        const rollNo = student.rollNo || '';
+        const skills = course.title || course.name || '';
+        const duration = course.duration || '';
+        const nextDocType = docType || (certType === 'internship' && !student.offerLetterIssued ? 'offer-letter' : 'certificate');
+        setConfirmModal({ open: true, student, course });
+        setIssueDocType(nextDocType);
+        setIssueOfferLetter(buildCertificateLetterData({
+            certType: 'internship',
+            template: 'internship-offer-letter',
+            user: student,
+            course,
+            certificate: { rollNo, duration, skills },
+            defaults: letterDefaults,
+        }));
+        setSelectedTemplate(certType === 'internship' ? 'custom-internship' : 'custom-student');
+        setEditData({ rollNo, skills, duration, passoutDate });
+        setIssueCustomCert(buildCustomCertData({
+            kind: certType === 'internship' ? 'internship' : 'student',
+            student,
+            course,
+            certificate: { rollNo, skills, duration, passoutDate },
+        }));
+    };
+
+    const handleDeleteCertificate = async (certificateId, docLabel = 'certificate') => {
+        if (!window.confirm(`Are you sure you want to DELETE this ${docLabel}? Once deleted, you will be able to issue it again.`)) return;
 
         try {
             await certificateAPI.delete(certificateId);
-            alert('Certificate deleted successfully!');
+            alert(`${docLabel === 'offer letter' ? 'Offer Letter' : 'Certificate'} deleted successfully!`);
             fetchAllData();
         } catch (error) {
             console.error('Error deleting certificate:', error);
@@ -458,20 +651,13 @@ const CertificateManagement = () => {
         }
     };
 
-    const toggleFilter = (type, value) => {
-        if (type === 'type') {
-            setSelectedTypes(prev =>
-                prev.includes(value) ? prev.filter(v => v !== value) : [...prev, value]
-            );
-        } else {
-            setSelectedCities(prev =>
-                prev.includes(value) ? prev.filter(v => v !== value) : [...prev, value]
-            );
-        }
+    const toggleFilter = (value) => {
+        setSelectedCities(prev =>
+            prev.includes(value) ? prev.filter(v => v !== value) : [...prev, value]
+        );
     };
 
     const clearFilters = () => {
-        setSelectedTypes([]);
         setSelectedCities([]);
         setSearchQuery('');
         setCertificateStartDate('');
@@ -506,6 +692,9 @@ const CertificateManagement = () => {
         return true;
     };
 
+    // Whichever top filter is active decides the audience shown underneath.
+    const audienceFilter = activeSection === 'interns' ? 'interns' : 'students';
+
     const filteredCourses = courses.filter(c => {
         const matchesSearch = (c.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
             c.students.some(s =>
@@ -515,7 +704,7 @@ const CertificateManagement = () => {
             );
 
         const matchesCity = selectedCities.length === 0 || selectedCities.includes(c.city || c.location);
-        const matchesType = selectedTypes.length === 0 || selectedTypes.includes(c.targetAudience);
+        const matchesType = (c.targetAudience || 'students') === audienceFilter;
 
         // Filter students by enrollment status
         const filteredStudents = c.students.filter(s => {
@@ -544,7 +733,6 @@ const CertificateManagement = () => {
     }));
 
     const filtersActive = searchQuery.trim() !== '' ||
-        selectedTypes.length > 0 ||
         selectedCities.length > 0 ||
         enrollmentStatusFilter !== 'all' ||
         minVerifiedChallans > 0 ||
@@ -557,7 +745,7 @@ const CertificateManagement = () => {
             setExpandedCourses([]);
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [searchQuery, selectedTypes, selectedCities, enrollmentStatusFilter, minVerifiedChallans, certificateStartDate, certificateEndDate]);
+    }, [searchQuery, selectedCities, enrollmentStatusFilter, minVerifiedChallans, certificateStartDate, certificateEndDate]);
 
     const toggleCourse = (id) => {
         setExpandedCourses(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
@@ -570,7 +758,7 @@ const CertificateManagement = () => {
             (r.user?.cnic || '').includes(searchQuery);
 
         const matchesCity = selectedCities.length === 0 || selectedCities.includes(r.course?.city || r.course?.location);
-        const matchesType = selectedTypes.length === 0 || selectedTypes.includes(r.course?.targetAudience || (r.user?.role === 'intern' ? 'interns' : 'students'));
+        const matchesType = (r.course?.targetAudience || (r.user?.role === 'intern' ? 'interns' : 'students')) === audienceFilter;
 
         return matchesSearch && matchesCity && matchesType;
     });
@@ -602,6 +790,18 @@ const CertificateManagement = () => {
     const teachersCertifiedCount = teachers.filter(t => t.certificateIssued).length;
     const teachersPendingCount = teachers.length - teachersCertifiedCount;
 
+    // Per-audience head-count for the top Students / Interns / Teachers filter.
+    const countAudience = (audience) => {
+        const ids = new Set();
+        courses.forEach(c => {
+            if ((c.targetAudience || 'students') !== audience) return;
+            c.students.forEach(s => ids.add(s.id || s._id));
+        });
+        return ids.size;
+    };
+    const studentsTabCount = countAudience('students');
+    const internsTabCount = countAudience('interns');
+
     if (isLoading) {
         return (
             <Loader message="Loading certificates data..." />
@@ -612,12 +812,10 @@ const CertificateManagement = () => {
     const issueCertType = confirmModal.student
         ? certTypeForRole(confirmModal.student.role || confirmModal.student.type)
         : 'student';
-    const issueCertMeta = CERT_TYPES[issueCertType];
 
     const editCertType = editCertModal.student
         ? resolveCertType(editCertModal.certificate, editCertModal.student)
         : 'student';
-    const editCertMeta = CERT_TYPES[editCertType];
 
     return (
         <div className="space-y-6">
@@ -655,27 +853,32 @@ const CertificateManagement = () => {
                 </div>
             </Reveal>
 
-            {/* Section Toggle */}
+            {/* Section Toggle — Students | Interns | Teachers */}
             <Reveal delay={0.1}>
                 <div className="flex gap-2 bg-white p-1.5 rounded-2xl w-full sm:w-fit border border-gray-100 shadow-sm">
-                    <button
-                        onClick={() => setActiveSection('courses')}
-                        className={`flex-1 sm:flex-none px-5 py-3 rounded-xl font-black text-[10px] uppercase tracking-widest transition-all flex items-center justify-center gap-2 ${activeSection === 'courses' ? 'bg-primary text-white shadow-lg shadow-primary/20' : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50'}`}
-                    >
-                        Students & Interns
-                    </button>
-                    <button
-                        onClick={() => setActiveSection('teachers')}
-                        className={`flex-1 sm:flex-none px-5 py-3 rounded-xl font-black text-[10px] uppercase tracking-widest transition-all flex items-center justify-center gap-2 ${activeSection === 'teachers' ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/20' : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50'}`}
-                    >
-                        Teachers
-                        {teachers.length > 0 && <span className="text-[10px] bg-blue-100 text-blue-600 px-2 py-0.5 rounded-full font-black"><AnimatedNumber value={teachers.length} /></span>}
-                    </button>
+                    {[
+                        { id: 'students', label: 'Students', count: studentsTabCount, active: 'bg-primary text-white shadow-lg shadow-primary/20', badge: 'bg-primary/10 text-primary' },
+                        { id: 'interns', label: 'Interns', count: internsTabCount, active: 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/20', badge: 'bg-emerald-100 text-emerald-600' },
+                        { id: 'teachers', label: 'Teachers', count: teachers.length, active: 'bg-blue-600 text-white shadow-lg shadow-blue-600/20', badge: 'bg-blue-100 text-blue-600' },
+                    ].map((tab) => (
+                        <button
+                            key={tab.id}
+                            onClick={() => setActiveSection(tab.id)}
+                            className={`flex-1 sm:flex-none px-5 py-3 rounded-xl font-black text-[10px] uppercase tracking-widest transition-all flex items-center justify-center gap-2 ${activeSection === tab.id ? tab.active : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50'}`}
+                        >
+                            {tab.label}
+                            {tab.count > 0 && (
+                                <span className={`text-[10px] px-2 py-0.5 rounded-full font-black ${activeSection === tab.id ? 'bg-white/20 text-white' : tab.badge}`}>
+                                    <AnimatedNumber value={tab.count} />
+                                </span>
+                            )}
+                        </button>
+                    ))}
                 </div>
             </Reveal>
 
-            {/* ── STUDENTS & INTERNS SECTION ── */}
-            {activeSection === 'courses' && (<>
+            {/* ── STUDENTS / INTERNS SECTION ── */}
+            {(activeSection === 'students' || activeSection === 'interns') && (<>
                 <div className="bg-white rounded-[2rem] p-4 sm:p-6 border border-gray-100 shadow-sm space-y-5">
                     <div className="flex items-center justify-between gap-3">
                         <div>
@@ -700,7 +903,7 @@ const CertificateManagement = () => {
                         </div>
 
                         {/* Clear Button */}
-                        {(selectedTypes.length > 0 || selectedCities.length > 0 || searchQuery || isDateRangeActive || minVerifiedChallans > 0 || enrollmentStatusFilter !== 'all') && (
+                        {(selectedCities.length > 0 || searchQuery || isDateRangeActive || minVerifiedChallans > 0 || enrollmentStatusFilter !== 'all') && (
                             <button
                                 onClick={clearFilters}
                                 className="flex items-center justify-center gap-2 px-4 py-3 text-rose-500 hover:bg-rose-50 rounded-xl transition-all text-sm font-bold uppercase tracking-widest"
@@ -711,29 +914,7 @@ const CertificateManagement = () => {
                         )}
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
-                        {/* Audience Filters */}
-                        <div className="space-y-2">
-                            <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest ml-1">Audience</p>
-                            <div className="flex items-center gap-2 bg-gray-50 p-1.5 rounded-2xl">
-                                {[
-                                    { id: 'students', label: 'Students' },
-                                    { id: 'interns', label: 'Interns' }
-                                ].map((type) => (
-                                    <button
-                                        key={type.id}
-                                        onClick={() => toggleFilter('type', type.id)}
-                                        className={`flex-1 px-3 py-2 rounded-xl font-bold text-xs transition-all ${selectedTypes.includes(type.id)
-                                            ? 'bg-white text-primary shadow-md border border-primary/10'
-                                            : 'text-gray-500 hover:text-gray-700 hover:bg-white/50'
-                                            }`}
-                                    >
-                                        {type.label}
-                                    </button>
-                                ))}
-                            </div>
-                        </div>
-
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                         {/* City Filters */}
                         <div className="space-y-2">
                             <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest ml-1">Location</p>
@@ -741,7 +922,7 @@ const CertificateManagement = () => {
                                 {['Bahawalpur', 'Islamabad'].map((city) => (
                                     <button
                                         key={city}
-                                        onClick={() => toggleFilter('city', city)}
+                                        onClick={() => toggleFilter(city)}
                                         className={`flex-1 px-3 py-2 rounded-xl font-bold text-xs transition-all ${selectedCities.includes(city)
                                             ? 'bg-white text-primary shadow-md border border-primary/10'
                                             : 'text-gray-500 hover:text-gray-700 hover:bg-white/50'
@@ -990,55 +1171,101 @@ const CertificateManagement = () => {
                                                                 </div>
                                                             </td>
                                                             <td className="px-6 py-4 text-xs font-medium">
-                                                                {student.certificateIssued ? (
-                                                                    <div className="flex items-center gap-1 text-primary">
+                                                                {(student.role === 'intern' || student.type === 'intern' || student.offerLetterIssued) ? (
+                                                                    <div className="space-y-1.5">
+                                                                        {student.offerLetterIssued ? (
+                                                                            <div className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                                                                                <CheckCircle className="w-3.5 h-3.5 shrink-0" />
+                                                                                Offer Letter
+                                                                            </div>
+                                                                        ) : (
+                                                                            <div className="text-gray-400 dark:text-gray-500 whitespace-nowrap">No Offer Letter</div>
+                                                                        )}
+                                                                        {student.certificateIssued ? (
+                                                                            <div className="flex items-center gap-1 text-primary whitespace-nowrap">
+                                                                                <CheckCircle className="w-3.5 h-3.5 shrink-0" />
+                                                                                Certified
+                                                                            </div>
+                                                                        ) : (
+                                                                            <div className="text-gray-400 dark:text-gray-500 whitespace-nowrap">Not Certified</div>
+                                                                        )}
+                                                                    </div>
+                                                                ) : student.certificateIssued ? (
+                                                                    <div className="flex items-center gap-1 text-primary whitespace-nowrap">
                                                                         <CheckCircle className="w-4 h-4" />
                                                                         Certified
                                                                     </div>
                                                                 ) : (
-                                                                    <div className="text-gray-400 dark:text-gray-500">Not Issued</div>
+                                                                    <div className="text-gray-400 dark:text-gray-500 whitespace-nowrap">Not Issued</div>
                                                                 )}
                                                             </td>
                                                             <td className="px-6 py-4 text-xs text-gray-600 dark:text-gray-400">
                                                                 {student.certificate?.passoutDate ? formatDate(student.certificate.passoutDate) : '-'}
                                                             </td>
                                                             <td className="px-6 py-4">
-                                                                <div className="flex items-center gap-2">
-                                                                    {student.certificateIssued ? (
-                                                                        <>
-                                                                            <button
-                                                                                onClick={() => handleOpenEditCertModal(student, course)}
-                                                                                className="p-2 hover:bg-blue-50 dark:hover:bg-blue-900/30 text-blue-600 dark:text-blue-400 rounded-lg transition-all"
-                                                                                title="Edit Certificate"
-                                                                            >
-                                                                                <Edit2 className="w-5 h-5" />
-                                                                            </button>
-                                                                            <button
-                                                                                onClick={() => handleDeleteCertificate(student.certificate._id)}
-                                                                                className="p-2 hover:bg-red-50 dark:hover:bg-red-900/30 text-red-600 dark:text-red-400 rounded-lg transition-all"
-                                                                                title="Delete Certificate"
-                                                                            >
-                                                                                <Trash2 className="w-5 h-5" />
-                                                                            </button>
-                                                                        </>
-                                                                    ) : (
-                                                                        <button
-                                                                            onClick={() => {
-                                                                                setConfirmModal({ open: true, student, course });
-                                                                                setSelectedTemplate(defaultTemplateFor(certTypeForRole(student.role || student.type)));
-                                                                                setEditData({
-                                                                                    rollNo: student.rollNo || '',
-                                                                                    skills: course.title || course.name || '',
-                                                                                    duration: course.duration || '',
-                                                                                    passoutDate: new Date().toISOString().split('T')[0]
-                                                                                });
-                                                                            }}
-                                                                            className="p-2 hover:bg-primary/5 dark:hover:bg-primary/10 text-primary rounded-lg transition-all"
-                                                                            title="Issue Certificate"
-                                                                        >
-                                                                            <Award className="w-5 h-5" />
-                                                                        </button>
+                                                                <div className="flex flex-col gap-1.5">
+                                                                    {(student.role === 'intern' || student.type === 'intern' || student.offerLetterIssued) && (
+                                                                        <div className="flex items-center gap-1.5">
+                                                                            {student.offerLetterIssued ? (
+                                                                                <>
+                                                                                    <button
+                                                                                        onClick={() => handleOpenEditCertModal(student, course, student.offerLetter)}
+                                                                                        className="inline-flex items-center gap-1 px-2 py-1 hover:bg-emerald-50 dark:hover:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400 rounded-lg text-[11px] font-bold transition-all whitespace-nowrap"
+                                                                                        title="Edit Offer Letter"
+                                                                                    >
+                                                                                        <FileText className="w-3.5 h-3.5" />
+                                                                                        Edit Offer
+                                                                                    </button>
+                                                                                    <button
+                                                                                        onClick={() => handleDeleteCertificate(student.offerLetter._id, 'offer letter')}
+                                                                                        className="p-1.5 hover:bg-red-50 dark:hover:bg-red-900/30 text-red-600 dark:text-red-400 rounded-lg transition-all"
+                                                                                        title="Delete Offer Letter"
+                                                                                    >
+                                                                                        <Trash2 className="w-3.5 h-3.5" />
+                                                                                    </button>
+                                                                                </>
+                                                                            ) : (
+                                                                                <button
+                                                                                    onClick={() => handleOpenIssueModal(student, course, 'offer-letter')}
+                                                                                    className="inline-flex items-center gap-1 px-2 py-1 hover:bg-emerald-50 dark:hover:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400 rounded-lg text-[11px] font-bold transition-all whitespace-nowrap"
+                                                                                    title="Issue Offer Letter"
+                                                                                >
+                                                                                    <FileText className="w-3.5 h-3.5" />
+                                                                                    Issue Offer
+                                                                                </button>
+                                                                            )}
+                                                                        </div>
                                                                     )}
+                                                                    <div className="flex items-center gap-1.5">
+                                                                        {student.certificateIssued ? (
+                                                                            <>
+                                                                                <button
+                                                                                    onClick={() => handleOpenEditCertModal(student, course, student.certificate)}
+                                                                                    className="inline-flex items-center gap-1 px-2 py-1 hover:bg-blue-50 dark:hover:bg-blue-900/30 text-blue-600 dark:text-blue-400 rounded-lg text-[11px] font-bold transition-all whitespace-nowrap"
+                                                                                    title="Edit Certificate"
+                                                                                >
+                                                                                    <Edit2 className="w-3.5 h-3.5" />
+                                                                                    Edit Cert
+                                                                                </button>
+                                                                                <button
+                                                                                    onClick={() => handleDeleteCertificate(student.certificate._id, 'certificate')}
+                                                                                    className="p-1.5 hover:bg-red-50 dark:hover:bg-red-900/30 text-red-600 dark:text-red-400 rounded-lg transition-all"
+                                                                                    title="Delete Certificate"
+                                                                                >
+                                                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                                                </button>
+                                                                            </>
+                                                                        ) : (
+                                                                            <button
+                                                                                onClick={() => handleOpenIssueModal(student, course, 'certificate')}
+                                                                                className="inline-flex items-center gap-1 px-2 py-1 hover:bg-primary/10 dark:hover:bg-primary/20 text-primary rounded-lg text-[11px] font-bold transition-all whitespace-nowrap"
+                                                                                title="Issue Certificate"
+                                                                            >
+                                                                                <Award className="w-3.5 h-3.5" />
+                                                                                Issue Cert
+                                                                            </button>
+                                                                        )}
+                                                                    </div>
                                                                 </div>
                                                             </td>
                                                         </tr>
@@ -1054,7 +1281,7 @@ const CertificateManagement = () => {
                                 <div className="bg-white dark:bg-gray-800 rounded-2xl p-12 border border-gray-100 dark:border-gray-700 text-center">
                                     <BookOpen className="w-12 h-12 text-gray-300 dark:text-gray-600 mx-auto mb-4" />
                                     <p className="text-gray-500 dark:text-gray-400">No courses match your filters</p>
-                                    {(searchQuery || selectedCities.length > 0 || selectedTypes.length > 0 || isDateRangeActive) && (
+                                    {(searchQuery || selectedCities.length > 0 || isDateRangeActive) && (
                                         <button
                                             onClick={clearFilters}
                                             className="mt-2 text-primary hover:text-primary font-medium text-sm"
@@ -1226,258 +1453,292 @@ const CertificateManagement = () => {
                     )}
                 </div>
             )}
-            {/* Approve/Issue Modal */}
+            {/* Approve/Issue Modal — uses Exemple Student / Internship Certificate Generator */}
             <Modal
                 isOpen={confirmModal.open}
-                onClose={() => setConfirmModal({ open: false, student: null, course: null, request: null })}
-                title={confirmModal.request ? "Approve Certificate Request" : "Issue Certificate"}
-                size="xl"
+                onClose={() => {
+                    setConfirmModal({ open: false, student: null, course: null, request: null });
+                    setIssueCustomCert(null);
+                    setIssueOfferLetter(null);
+                    setIssueDocType('certificate');
+                }}
+                title={
+                    issueDocType === 'offer-letter' && issueCertType === 'internship'
+                        ? 'Issue Offer Letter'
+                        : confirmModal.request
+                            ? `Approve ${issueCertType === 'internship' ? 'Internship' : 'Student'} Certificate`
+                            : `Issue ${issueCertType === 'internship' ? 'Internship' : 'Student'} Certificate`
+                }
+                size="full"
             >
-                {confirmModal.student && (
-                        <div className="space-y-6">
-                        <div className="relative overflow-hidden p-5 bg-gradient-to-br from-primary/10 via-primary/5 to-transparent rounded-3xl border border-primary/20">
-                            <div className="flex flex-col sm:flex-row items-center gap-4 mb-4 text-center sm:text-left">
-                                <div className="w-16 h-16 rounded-2xl bg-white dark:bg-gray-800 border-2 border-primary/20 flex items-center justify-center overflow-hidden shadow-inner">
-                                    {confirmModal.student.photo ? (
-                                        <img src={confirmModal.student.photo} alt="" className="w-full h-full object-cover" />
-                                    ) : (
-                                        <User className="w-10 h-10 text-primary" />
-                                    )}
+                {confirmModal.student && (() => {
+                    const customKind = issueCertType === 'internship' ? 'internship' : 'student';
+                    const isIssuingOffer = issueDocType === 'offer-letter' && customKind === 'internship';
+                    const activeCertData = issueCustomCert || buildCustomCertData({
+                        kind: customKind,
+                        student: confirmModal.student,
+                        course: confirmModal.course || confirmModal.request?.course || {},
+                        certificate: {
+                            rollNo: editData.rollNo,
+                            duration: editData.duration || confirmModal.course?.duration || '',
+                            skills: editData.skills,
+                            passoutDate: editData.passoutDate,
+                        },
+                    });
+                    return (
+                        <div className="space-y-5">
+                            <div className="relative overflow-hidden p-4 bg-gradient-to-br from-primary/10 via-primary/5 to-transparent rounded-2xl border border-primary/20">
+                                <div className="flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left">
+                                    <div className="w-14 h-14 rounded-2xl bg-white dark:bg-gray-800 border-2 border-primary/20 flex items-center justify-center overflow-hidden shadow-inner shrink-0">
+                                        {confirmModal.student.photo ? (
+                                            <img src={confirmModal.student.photo} alt="" className="w-full h-full object-cover" />
+                                        ) : (
+                                            <User className="w-8 h-8 text-primary" />
+                                        )}
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                        <p className="text-lg font-black text-primary uppercase tracking-tight leading-none mb-1">{confirmModal.student.name}</p>
+                                        <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                                            <Badge variant={isIssuingOffer ? 'success' : customKind === 'internship' ? 'purple' : 'success'} size="sm">
+                                                {isIssuingOffer ? 'Offer Letter' : customKind === 'internship' ? 'Internship Certificate' : 'Student Certificate'}
+                                            </Badge>
+                                            <span className="text-[11px] font-bold text-gray-600 dark:text-gray-300">
+                                                {confirmModal.course?.name || confirmModal.request?.course?.title}
+                                            </span>
+                                        </div>
+                                    </div>
                                 </div>
-                                <div className="min-w-0 flex-1">
-                                    <p className="text-xl font-black text-primary uppercase tracking-tighter leading-none mb-1">{confirmModal.student.name}</p>
-                                    <p className="text-[10px] font-black text-primary uppercase tracking-widest bg-primary/10 rounded-full px-3 py-1 inline-block">{confirmModal.course?.name || confirmModal.request?.course?.title}</p>
-                                </div>
+                                {confirmModal.request?.notes && (
+                                    <div className="mt-3 text-[11px] text-primary italic bg-white/60 dark:bg-gray-900/60 p-3 rounded-xl border border-primary/10 leading-relaxed">
+                                        <span className="font-black uppercase tracking-widest text-[9px] block mb-1 opacity-50">Teacher Note:</span>
+                                        "{confirmModal.request.notes}"
+                                    </div>
+                                )}
                             </div>
-                            {confirmModal.request?.notes && (
-                                <div className="text-[11px] text-primary italic bg-white/60 dark:bg-gray-900/60 p-3 rounded-2xl border border-primary/10/50 leading-relaxed">
-                                    <span className="font-black uppercase tracking-widest text-[9px] block mb-1 opacity-50">Teacher Note:</span>
-                                    "{confirmModal.request.notes}"
+
+                            {isIssuingOffer ? (
+                                <InternshipOfferLetterPanel
+                                    data={issueOfferLetter || buildCertificateLetterData({
+                                        certType: 'internship',
+                                        template: 'internship-offer-letter',
+                                        user: confirmModal.student,
+                                        course: confirmModal.course || confirmModal.request?.course || {},
+                                        certificate: {
+                                            rollNo: editData.rollNo,
+                                            duration: editData.duration || confirmModal.course?.duration || '',
+                                            skills: editData.skills,
+                                        },
+                                        defaults: letterDefaults,
+                                    })}
+                                    onChange={setIssueOfferLetter}
+                                    onGenerate={handleIssueCertificate}
+                                    generating={isIssuing}
+                                    generateDisabled={!(editData.rollNo || activeCertData.serialNumber)}
+                                    generateLabel={confirmModal.student?.offerLetterIssued ? 'Update & Regenerate PDF' : 'Generate & Issue'}
+                                />
+                            ) : (
+                                <div className="flex flex-col items-start gap-4 md:flex-row">
+                                    <div className="w-full shrink-0 md:w-[320px] lg:w-[380px] xl:w-[420px]">
+                                        <CustomCertificateFields
+                                            kind={customKind}
+                                            data={activeCertData}
+                                            onChange={(next) => {
+                                                setIssueCustomCert(next);
+                                                setEditData((prev) => ({
+                                                    ...prev,
+                                                    duration: next.duration ?? prev.duration,
+                                                    skills: customKind === 'internship' ? (next.course ?? prev.skills) : (next.skills || next.course || prev.skills),
+                                                }));
+                                            }}
+                                            passoutDate={editData.passoutDate}
+                                            onPassoutDateChange={(val) => setEditData((prev) => ({ ...prev, passoutDate: val }))}
+                                        />
+                                    </div>
+
+                                    <div className="w-full min-w-0 flex-1 md:sticky md:top-0">
+                                        <CustomCertificatePreview
+                                            kind={customKind}
+                                            data={activeCertData}
+                                            onGenerate={handleIssueCertificate}
+                                            generating={isIssuing}
+                                            generateDisabled={!(editData.rollNo || activeCertData.serialNumber)}
+                                            generateLabel={confirmModal.student?.certificateIssued ? 'Update & Regenerate PDF' : 'Generate & Issue'}
+                                            generatingLabel={confirmModal.student?.certificateIssued ? 'Updating…' : 'Issuing…'}
+                                        />
+                                    </div>
                                 </div>
                             )}
                         </div>
-
-                        <div className="grid grid-cols-1 gap-4">
-                            <div className="space-y-1.5 hidden">
-                                <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest ml-1">Roll Number / ID</label>
-                                <input
-                                    type="text"
-                                    value={editData.rollNo}
-                                    readOnly
-                                    className="w-full px-4 py-3 bg-gray-50 border border-transparent focus:border-primary focus:bg-white rounded-2xl transition-all outline-none font-bold text-sm cursor-not-allowed"
-                                    placeholder="Enter Roll Number"
-                                />
-                            </div>
-                            <div className="space-y-1.5">
-                                <label className="flex items-center gap-1.5 text-[10px] font-black text-gray-400 uppercase tracking-widest ml-1"><Calendar className="w-3 h-3 text-primary" /> Passout Date</label>
-                                <input
-                                    type="date"
-                                    value={editData.passoutDate}
-                                    onChange={(e) => setEditData({ ...editData, passoutDate: e.target.value })}
-                                    className="w-full px-4 py-3 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 focus:border-primary focus:bg-white dark:focus:bg-gray-800 rounded-2xl transition-all outline-none font-bold text-sm dark:text-white"
-                                />
-                                <p className="text-[10px] text-gray-400 font-medium ml-1 leading-snug">
-                                    Certificate will only appear to the student after this date.
-                                </p>
-                            </div>
-                            <div className="space-y-1.5">
-                                <label className="flex items-center gap-1.5 text-[10px] font-black text-gray-400 uppercase tracking-widest ml-1"><BookOpen className="w-3 h-3 text-primary" /> Skills/Course Title</label>
-                                <input
-                                    type="text"
-                                    value={editData.skills}
-                                    onChange={(e) => setEditData({ ...editData, skills: e.target.value })}
-                                    className="w-full px-4 py-3 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 focus:border-primary focus:bg-white dark:focus:bg-gray-800 rounded-2xl transition-all outline-none font-bold text-sm dark:text-white"
-                                    placeholder="Enter Skill/Course Title"
-                                />
-                            </div>
-                            <div className="space-y-1.5">
-                                <label className="flex items-center gap-1.5 text-[10px] font-black text-gray-400 uppercase tracking-widest ml-1"><ClipboardList className="w-3 h-3 text-primary" /> Duration</label>
-                                <select
-                                    value={editData.duration}
-                                    onChange={(e) => setEditData({ ...editData, duration: e.target.value })}
-                                    className="w-full px-4 py-3 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 focus:border-primary focus:bg-white dark:focus:bg-gray-800 rounded-2xl transition-all outline-none font-bold text-sm dark:text-white"
-                                >
-                                    <option value="">Select Duration</option>
-                                    {[...Array(12)].map((_, i) => (
-                                        <option key={i + 1} value={`${i + 1} Month${i + 1 > 1 ? 's' : ''}`}>{i + 1} Month{i + 1 > 1 ? 's' : ''}</option>
-                                    ))}
-                                </select>
-                            </div>
-                            {issueCertMeta.templates.length > 1 && (
-                                <div className="space-y-1.5">
-                                    <label className="flex items-center gap-1.5 text-[10px] font-black text-gray-400 uppercase tracking-widest ml-1"><FileText className="w-3 h-3 text-primary" /> Letter Template</label>
-                                    <select
-                                        value={selectedTemplate}
-                                        onChange={(e) => setSelectedTemplate(e.target.value)}
-                                        className="w-full px-4 py-3 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 focus:border-primary focus:bg-white dark:focus:bg-gray-800 rounded-2xl transition-all outline-none font-bold text-sm dark:text-white"
-                                    >
-                                        {issueCertMeta.templates.map((t) => (
-                                            <option key={t} value={t}>{templateLabelFor(issueCertType, t)}</option>
-                                        ))}
-                                    </select>
-                                </div>
-                            )}
-                        </div>
-
-                        <CertificatePreview
-                            certType={issueCertType}
-                            template={selectedTemplate}
-                            user={confirmModal.student}
-                            course={confirmModal.course || confirmModal.request?.course || {}}
-                            certificate={{
-                                rollNo: editData.rollNo,
-                                duration: editData.duration || confirmModal.course?.duration || '',
-                                skills: editData.skills,
-                            }}
-                            defaults={letterDefaults}
-                        />
-
-                        <div className="flex gap-3 pt-2">
-                            <button
-                                onClick={() => setConfirmModal({ open: false, student: null, course: null, request: null })}
-                                className="flex-1 py-3.5 text-gray-500 dark:text-gray-400 font-black uppercase tracking-widest text-[10px] hover:bg-gray-100 dark:hover:bg-gray-800 rounded-2xl transition-all"
-                            >
-                                Cancel
-                            </button>
-                            <button
-                                onClick={handleIssueCertificate}
-                                disabled={isIssuing || !editData.rollNo}
-                                className="flex-1 py-3.5 bg-primary hover:bg-primary/90 text-white font-black uppercase tracking-widest text-[10px] rounded-2xl transition-all shadow-lg shadow-primary/20 flex items-center justify-center gap-2 disabled:opacity-50 active:scale-[0.98]"
-                            >
-                                <ButtonLoader isLoading={isIssuing} icon={<Award className="w-4 h-4" />}>
-                                    Generate &amp; Issue
-                                </ButtonLoader>
-                            </button>
-                        </div>
-                    </div>
-                )}
+                    );
+                })()}
             </Modal>
 
-            {/* Edit Certificate Modal */}
+            {/* Edit Certificate / Offer Letter Modal */}
             <Modal
                 isOpen={editCertModal.open}
-                onClose={() => setEditCertModal({ open: false, certificate: null, student: null, course: null })}
-                title="Edit Certificate"
-                size="xl"
+                onClose={() => {
+                    setEditCertModal({ open: false, certificate: null, student: null, course: null });
+                    setEditCustomCert(null);
+                    setEditOfferLetter(null);
+                }}
+                title={isOfferLetterCert(editCertModal.certificate) ? 'Edit Offer Letter' : 'Edit Certificate'}
+                size={isOfferLetterCert(editCertModal.certificate) || editCertType !== 'teacher' ? 'full' : 'xl'}
             >
-                {editCertModal.student && (
-                    <div className="space-y-6">
-                        <div className="p-4 bg-blue-50 rounded-2xl border border-blue-100">
-                            <div className="flex items-center gap-4">
-                                <div className="w-12 h-12 rounded-full bg-white border border-blue-100 flex items-center justify-center overflow-hidden">
-                                    {editCertModal.student.photo ? (
-                                        <img src={editCertModal.student.photo} alt="" className="w-full h-full object-cover" />
-                                    ) : (
-                                        <User className="w-6 h-6 text-blue-300" />
-                                    )}
-                                </div>
-                                <div>
-                                    <p className="font-bold text-blue-900">{editCertModal.student.name}</p>
-                                    <p className="text-xs text-blue-600">Roll No: {editCertModal.student.rollNo}</p>
-                                </div>
-                            </div>
-                        </div>
+                {editCertModal.student && (() => {
+                    const isEditOffer = isOfferLetterCert(editCertModal.certificate);
+                    const isTeacherCert = !isEditOffer && editCertType === 'teacher';
+                    const customKind = editCertType === 'internship' ? 'internship' : 'student';
+                    const activeEditData = !isEditOffer && !isTeacherCert
+                        ? (editCustomCert || buildCustomCertData({
+                            kind: customKind,
+                            student: editCertModal.student,
+                            course: editCertModal.course || {},
+                            certificate: { ...editCertModal.certificate, ...editCertData },
+                        }))
+                        : null;
 
-                        <div className="grid grid-cols-1 gap-4">
-                            <div className="hidden">
-                                <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Roll Number</label>
-                                <input
-                                    type="text"
-                                    value={editCertData.rollNo}
-                                    onChange={(e) => setEditCertData({ ...editCertData, rollNo: e.target.value })}
-                                    className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-mono font-bold"
-                                />
-                            </div>
-                            <div>
-                                <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Skills/Course Title</label>
-                                <input
-                                    type="text"
-                                    value={editCertData.skills}
-                                    onChange={(e) => setEditCertData({ ...editCertData, skills: e.target.value })}
-                                    className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
-                                />
-                            </div>
-                            <div>
-                                <label className="block text-xs font-bold text-gray-400 uppercaseTracking-widest mb-1.5 ml-1">Duration</label>
-                                <input
-                                    type="text"
-                                    value={editCertData.duration}
-                                    onChange={(e) => setEditCertData({ ...editCertData, duration: e.target.value })}
-                                    className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
-                                />
-                            </div>
-                            <div>
-                                <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Passout Date</label>
-                                <input
-                                    type="date"
-                                    value={editCertData.passoutDate}
-                                    onChange={(e) => setEditCertData({ ...editCertData, passoutDate: e.target.value })}
-                                    className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
-                                />
-                                <p className="text-[11px] text-gray-400 mt-1 ml-1">
-                                    Student will see this certificate only after this date.
-                                </p>
-                            </div>
-                            <div>
-                                <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Certificate Type</label>
-                                <div className="flex flex-wrap items-center gap-2 p-3 bg-primary/5 border border-primary/10 rounded-xl">
-                                    <Badge variant="success" size="sm">{editCertMeta.label}</Badge>
-                                    <span className="text-[11px] font-medium text-gray-500">auto-generated from the user's role</span>
+                    return (
+                        <div className="space-y-5">
+                            <div className="p-4 bg-blue-50 dark:bg-blue-900/20 rounded-2xl border border-blue-100 dark:border-blue-800/40">
+                                <div className="flex items-center gap-4">
+                                    <div className="w-12 h-12 rounded-full bg-white border border-blue-100 flex items-center justify-center overflow-hidden">
+                                        {editCertModal.student.photo ? (
+                                            <img src={editCertModal.student.photo} alt="" className="w-full h-full object-cover" />
+                                        ) : (
+                                            <User className="w-6 h-6 text-blue-300" />
+                                        )}
+                                    </div>
+                                    <div>
+                                        <p className="font-bold text-blue-900 dark:text-blue-200">{editCertModal.student.name}</p>
+                                        <p className="text-xs text-blue-600 dark:text-blue-300">Roll No: {editCertModal.student.rollNo}</p>
+                                    </div>
                                 </div>
                             </div>
-                            {editCertMeta.templates.length > 1 && (
-                                <div>
-                                    <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Letter Template</label>
-                                    <select
-                                        value={selectedTemplate}
-                                        onChange={(e) => setSelectedTemplate(e.target.value)}
-                                        className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary/20 outline-none font-bold text-sm"
+
+                            {isEditOffer ? (
+                                <InternshipOfferLetterPanel
+                                    data={editOfferLetter || buildCertificateLetterData({
+                                        certType: 'internship',
+                                        template: 'internship-offer-letter',
+                                        user: editCertModal.student,
+                                        course: editCertModal.course || {},
+                                        certificate: { ...editCertModal.certificate, ...editCertData },
+                                        defaults: letterDefaults,
+                                    })}
+                                    onChange={setEditOfferLetter}
+                                    onGenerate={handleRegenerateCertificate}
+                                    generating={isGenerating}
+                                    generateLabel="Update & Regenerate PDF"
+                                />
+                            ) : !isTeacherCert ? (
+                                <div className="flex flex-col items-start gap-4 md:flex-row">
+                                    <div className="w-full shrink-0 md:w-[320px] lg:w-[380px] xl:w-[420px]">
+                                        <CustomCertificateFields
+                                            kind={customKind}
+                                            data={activeEditData}
+                                            onChange={(next) => {
+                                                setEditCustomCert(next);
+                                                setEditCertData((prev) => ({
+                                                    ...prev,
+                                                    duration: next.duration ?? prev.duration,
+                                                    skills: customKind === 'internship' ? (next.course ?? prev.skills) : (next.skills || next.course || prev.skills),
+                                                }));
+                                            }}
+                                            passoutDate={editCertData.passoutDate}
+                                            onPassoutDateChange={(val) => setEditCertData((prev) => ({ ...prev, passoutDate: val }))}
+                                        />
+                                    </div>
+
+                                    <div className="w-full min-w-0 flex-1 md:sticky md:top-0">
+                                        <CustomCertificatePreview
+                                            kind={customKind}
+                                            data={activeEditData}
+                                            onGenerate={handleRegenerateCertificate}
+                                            generating={isGenerating}
+                                            generateLabel="Update & Regenerate PDF"
+                                            generatingLabel="Updating…"
+                                        />
+                                    </div>
+                                </div>
+                            ) : (
+                                <>
+                                    <div className="grid grid-cols-1 gap-4">
+                                        <div className="hidden">
+                                            <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Roll Number</label>
+                                            <input
+                                                type="text"
+                                                value={editCertData.rollNo}
+                                                onChange={(e) => setEditCertData({ ...editCertData, rollNo: e.target.value })}
+                                                className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-mono font-bold"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Skills/Course Title</label>
+                                            <input
+                                                type="text"
+                                                value={editCertData.skills}
+                                                onChange={(e) => setEditCertData({ ...editCertData, skills: e.target.value })}
+                                                className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Duration</label>
+                                            <input
+                                                type="text"
+                                                value={editCertData.duration}
+                                                onChange={(e) => setEditCertData({ ...editCertData, duration: e.target.value })}
+                                                onBlur={(e) => setEditCertData({ ...editCertData, duration: toMonthsDuration(e.target.value) })}
+                                                className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Passout Date</label>
+                                            <input
+                                                type="date"
+                                                value={editCertData.passoutDate}
+                                                onChange={(e) => setEditCertData({ ...editCertData, passoutDate: e.target.value })}
+                                                className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <CertificatePreview
+                                        certType={editCertType}
+                                        template={selectedTemplate}
+                                        user={editCertModal.student}
+                                        course={editCertModal.course || {}}
+                                        certificate={{ ...editCertModal.certificate, ...editCertData }}
+                                        defaults={letterDefaults}
+                                    />
+                                </>
+                            )}
+
+                            {isTeacherCert && (
+                                <div className="flex flex-col sm:flex-row gap-3 pt-2">
+                                    <button
+                                        onClick={() => {
+                                            setEditCertModal({ open: false, certificate: null, student: null, course: null });
+                                            setEditCustomCert(null);
+                                            setEditOfferLetter(null);
+                                        }}
+                                        className="flex-1 py-3 text-gray-500 font-bold hover:bg-gray-100 rounded-xl transition-all"
                                     >
-                                        {editCertMeta.templates.map((t) => (
-                                            <option key={t} value={t}>{templateLabelFor(editCertType, t)}</option>
-                                        ))}
-                                    </select>
+                                        Cancel
+                                    </button>
+                                    <button
+                                        onClick={handleRegenerateCertificate}
+                                        disabled={isGenerating || isIssuing}
+                                        className="flex-1 py-3 bg-primary hover:bg-primary/90 text-white font-bold rounded-xl transition-all shadow-lg shadow-primary/20 flex items-center justify-center gap-2 disabled:opacity-50 active:scale-[0.98]"
+                                    >
+                                        <ButtonLoader isLoading={isGenerating} icon={<FileText className="w-5 h-5" />}>
+                                            Update &amp; Regenerate PDF
+                                        </ButtonLoader>
+                                    </button>
                                 </div>
                             )}
                         </div>
-
-                        <CertificatePreview
-                            certType={editCertType}
-                            template={selectedTemplate}
-                            user={editCertModal.student}
-                            course={editCertModal.course || {}}
-                            certificate={{ ...editCertModal.certificate, ...editCertData }}
-                            defaults={letterDefaults}
-                        />
-
-                        <div className="flex flex-col sm:flex-row gap-3 pt-2">
-                            <button
-                                onClick={() => setEditCertModal({ open: false, certificate: null, student: null, course: null })}
-                                className="flex-1 py-3 text-gray-500 font-bold hover:bg-gray-100 rounded-xl transition-all"
-                            >
-                                Cancel
-                            </button>
-                            <button
-                                onClick={handleUpdateCertificate}
-                                disabled={isIssuing}
-                                className="flex-1 py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl transition-all shadow-lg shadow-blue-900/10 flex items-center justify-center gap-2 disabled:opacity-50"
-                            >
-                                <ButtonLoader isLoading={isIssuing} icon={<Calendar className="w-5 h-5" />}>
-                                    Update Details
-                                </ButtonLoader>
-                            </button>
-                            <button
-                                onClick={handleRegenerateCertificate}
-                                disabled={isGenerating || isIssuing}
-                                className="flex-1 py-3 bg-primary hover:bg-primary/90 text-white font-bold rounded-xl transition-all shadow-lg shadow-primary/20 flex items-center justify-center gap-2 disabled:opacity-50 active:scale-[0.98]"
-                            >
-                                <ButtonLoader isLoading={isGenerating} icon={<FileText className="w-5 h-5" />}>
-                                    Regenerate PDF
-                                </ButtonLoader>
-                            </button>
-                        </div>
-                    </div>
-                )}
+                    );
+                })()}
             </Modal>
 
             {/* Issue Teacher Certificate Modal */}
@@ -1565,6 +1826,7 @@ const CertificateManagement = () => {
                                     type="text"
                                     value={teacherCertData.duration}
                                     onChange={(e) => setTeacherCertData({ ...teacherCertData, duration: e.target.value })}
+                                    onBlur={(e) => setTeacherCertData({ ...teacherCertData, duration: toMonthsDuration(e.target.value) })}
                                     className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
                                     placeholder="e.g. Jan 2024 - Dec 2024"
                                 />

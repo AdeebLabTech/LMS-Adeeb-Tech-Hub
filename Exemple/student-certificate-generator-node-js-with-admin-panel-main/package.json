@@ -1,1 +1,0 @@
-{"dependencies":{"express":"^4.19.2","qrcode":"^1.5.4"},"description":"Node.js certificate generator with output page and edit screen","keywords":["certificate","nodejs","express"],"license":"MIT","main":"server.js","name":"certificate-generator-nodejs","scripts":{"dev":"node server.js","start":"node server.js"},"version":"1.0.0"}

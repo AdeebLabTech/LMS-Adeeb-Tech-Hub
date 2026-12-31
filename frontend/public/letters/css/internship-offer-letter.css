@@ -137,6 +137,8 @@ size: A4 portrait; margin: 0;
 .letter-scope .sign-col .sign-line { width: 68%; }
 .letter-scope .sign-col .sig-space { height: 4.6cqw; }
 .letter-scope .sign-col .signature { margin-bottom: -.2cqw; }
+/* Manual add: intern name (left col) + CEO/signatory name (right col) stay bold. */
+.letter-scope .sign-col .nm { font-weight: 800; }
 @media print {
 .letter-scope .letter-shell .letter { margin-bottom: 0; box-shadow: none; }
 .letter-scope .letter { page-break-after: always; break-after: page; }

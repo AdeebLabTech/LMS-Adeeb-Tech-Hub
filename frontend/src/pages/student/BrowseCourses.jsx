@@ -13,6 +13,7 @@ import PageHeader from '../../components/shared/PageHeader';
 import { courseAPI, enrollmentAPI, certificateAPI, assignmentAPI, dailyTaskAPI, testAPI } from '../../services/api';
 import { getCourseIcon, getCourseColor, getCourseStyle } from '../../utils/courseIcons';
 import { formatDate } from '../../utils/dateFormatter';
+import { downloadOfferLetterPdf } from '../../letters/generateCertificate';
 
 const CITY_OPTIONS = [
     { value: 'Bahawalpur', label: 'Bahawalpur' },
@@ -124,11 +125,20 @@ const BrowseCourses = () => {
         }
     };
 
+    const isOfferLetterDoc = (doc) =>
+        Boolean(doc?.isOfferLetter) ||
+        doc?.template === 'internship-offer-letter' ||
+        (typeof doc?.certificateLink === 'string' && /\/offer-letter-/i.test(doc.certificateLink));
+
+    // Only real completion certificates count toward Completed status/tab.
+    // Offer letters stay in the Enrolled tab with their download button.
+    const myCompletionCertificates = myCertificates.filter(c => !isOfferLetterDoc(c));
+
     // Get enrollment status for a course
     const getEnrollmentStatus = (courseId) => {
         const id = String(courseId);
         const enrollment = myEnrollments.find(e => String(e.course?._id) === id);
-        const hasCertificate = myCertificates.some(c => String(c.course?._id) === id);
+        const hasCertificate = myCompletionCertificates.some(c => String(c.course?._id) === id);
         if (hasCertificate) return 'completed';
         if (!enrollment) return 'available';
         return enrollment.status; // 'pending', 'enrolled', 'completed', 'suspended'
@@ -147,9 +157,9 @@ const BrowseCourses = () => {
 
     const completedCourses = [
         ...myEnrollments
-            .filter(e => e.course && (e.status === 'completed' || myCertificates.some(c => String(c.course?._id) === String(e.course?._id))))
+            .filter(e => e.course && (e.status === 'completed' || myCompletionCertificates.some(c => String(c.course?._id) === String(e.course?._id))))
             .map(e => ({ ...e.course, enrolledStatus: 'completed' })),
-        ...myCertificates
+        ...myCompletionCertificates
             .filter(c => c.course && !myEnrollments.some(e => String(e.course?._id) === String(c.course._id)))
             .map(c => ({ ...c.course, enrolledStatus: 'completed' }))
     ];
@@ -293,6 +303,46 @@ const BrowseCourses = () => {
         return link;
     };
 
+    const handleDownloadDocument = async (link, filename = 'document.pdf') => {
+        const url = getDownloadLink(link);
+        if (!url) return;
+        try {
+            const response = await fetch(url);
+            if (!response.ok) throw new Error('Download failed');
+            const blob = await response.blob();
+            const objectUrl = URL.createObjectURL(blob);
+            const anchor = document.createElement('a');
+            anchor.href = objectUrl;
+            anchor.download = filename;
+            document.body.appendChild(anchor);
+            anchor.click();
+            anchor.remove();
+            setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+        } catch {
+            window.open(url, '_blank', 'noopener,noreferrer');
+        }
+    };
+
+    const [downloadingOfferId, setDownloadingOfferId] = useState(null);
+
+    const handleDownloadOfferLetter = async (course, offerDoc, filename) => {
+        const courseId = String(course?._id || '');
+        setDownloadingOfferId(courseId);
+        try {
+            await downloadOfferLetterPdf({
+                user,
+                course,
+                certificate: offerDoc,
+                filename,
+            });
+        } catch (err) {
+            console.error('Fresh offer letter download failed, falling back to stored file:', err);
+            await handleDownloadDocument(offerDoc?.certificateLink, filename);
+        } finally {
+            setDownloadingOfferId(null);
+        }
+    };
+
     const handleCourseSeen = async (courseId) => {
         if (!courseId) return;
         const now = Date.now();
@@ -419,11 +469,13 @@ const BrowseCourses = () => {
                     const status = getEnrollmentStatus(courseIdStr);
                     const enrollment = myEnrollments.find(e => String(e.course?._id) === courseIdStr);
                     const certificate = myCertificates.find(c => String(c.course?._id) === courseIdStr || String(c.course) === courseIdStr);
-                    // Any certificate row (even one still waiting for its passout date) so an
-                    // assigned offer letter can be downloaded straight away.
-                    const anyCertificate = myAllCertificates.find(c => String(c.course?._id) === courseIdStr || String(c.course) === courseIdStr);
-                    const canDownloadCertificate = !!anyCertificate?.certificateLink &&
-                        (anyCertificate?.released || anyCertificate?.template === 'internship-offer-letter');
+                    const courseDocs = myAllCertificates.filter(c => String(c.course?._id) === courseIdStr || String(c.course) === courseIdStr);
+                    // Separate offer letter from completion certificate so an assigned
+                    // offer letter is always downloadable immediately, even before completion.
+                    const offerLetter = courseDocs.find(c => isOfferLetterDoc(c) && c.certificateLink);
+                    const completionCert = courseDocs.find(c => !isOfferLetterDoc(c) && c.released && c.certificateLink)
+                        || (certificate && !isOfferLetterDoc(certificate) ? certificate : null);
+                    const safeCourseSlug = String(course.title || 'course').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'course';
 
                     return (
                         <motion.div
@@ -610,19 +662,29 @@ const BrowseCourses = () => {
                                         </div>
                                     )}
                                     {status === 'enrolled' && (
-                                        <div className="flex w-full sm:w-auto gap-2">
-                                            {canDownloadCertificate && (
-                                                <a
-                                                    href={getDownloadLink(anyCertificate.certificateLink)}
-                                                    target="_blank"
-                                                    rel="noopener noreferrer"
-                                                    download
-                                                    title="Download assigned letter"
+                                        <div className="flex w-full sm:w-auto flex-wrap gap-2">
+                                            {offerLetter?.certificateLink && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleDownloadOfferLetter(course, offerLetter, `offer-letter-${safeCourseSlug}.pdf`)}
+                                                    disabled={downloadingOfferId === courseIdStr}
+                                                    title="Download Offer Letter"
+                                                    className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2.5 sm:py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-lg font-bold text-sm transition-all whitespace-nowrap shadow-sm"
+                                                >
+                                                    <Download className="w-4 h-4" />
+                                                    {downloadingOfferId === courseIdStr ? 'Preparing...' : 'Offer Letter'}
+                                                </button>
+                                            )}
+                                            {completionCert?.certificateLink && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleDownloadDocument(completionCert.certificateLink, `certificate-${safeCourseSlug}.pdf`)}
+                                                    title="Download Certificate"
                                                     className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2.5 sm:py-2 bg-primary text-white rounded-lg font-bold text-sm hover:bg-purple-700 transition-all whitespace-nowrap"
                                                 >
                                                     <Download className="w-4 h-4" />
                                                     Download
-                                                </a>
+                                                </button>
                                             )}
                                             <button
                                                 onClick={() => handleViewCourse(course)}
@@ -641,21 +703,32 @@ const BrowseCourses = () => {
                                         </button>
                                     )}
                                     {status === 'completed' && (
-                                        <div className="flex w-full sm:w-auto gap-2">
-                                            {certificate?.certificateLink ? (
-                                                <a
-                                                    href={getDownloadLink(certificate.certificateLink)}
-                                                    target="_blank"
-                                                    rel="noopener noreferrer"
-                                                    download
-                                                    className="w-full sm:w-auto text-center px-3 py-2.5 sm:py-2 bg-primary text-white rounded-lg font-medium text-sm hover:bg-purple-700 transition-all"
+                                        <div className="flex w-full flex-col gap-2">
+                                            {offerLetter?.certificateLink && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleDownloadOfferLetter(course, offerLetter, `offer-letter-${safeCourseSlug}.pdf`)}
+                                                    disabled={downloadingOfferId === courseIdStr}
+                                                    title="Download Offer Letter"
+                                                    className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-xl font-bold text-sm transition-all whitespace-nowrap shadow-sm"
                                                 >
-                                                    Download
-                                                </a>
-                                            ) : (
+                                                    <Download className="w-4 h-4" />
+                                                    {downloadingOfferId === courseIdStr ? 'Preparing...' : 'Offer Letter'}
+                                                </button>
+                                            )}
+                                            {completionCert?.certificateLink ? (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleDownloadDocument(completionCert.certificateLink, `certificate-${safeCourseSlug}.pdf`)}
+                                                    className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-primary text-white rounded-xl font-bold text-sm hover:bg-purple-700 transition-all shadow-sm"
+                                                >
+                                                    <Download className="w-4 h-4" />
+                                                    Download Certificate
+                                                </button>
+                                            ) : !offerLetter?.certificateLink && (
                                                 <button
                                                     onClick={() => handleViewCourse(course)}
-                                                    className="w-full sm:w-auto text-center px-3 py-2.5 sm:py-2 bg-white dark:bg-gray-900 border border-gray-900 dark:border-gray-600 text-gray-900 dark:text-white hover:bg-gray-900 hover:text-white rounded-lg font-medium text-sm transition-all"
+                                                    className="w-full text-center px-4 py-2.5 bg-white dark:bg-gray-900 border border-gray-900 dark:border-gray-600 text-gray-900 dark:text-white hover:bg-gray-900 hover:text-white rounded-xl font-bold text-sm transition-all"
                                                 >
                                                     View Course
                                                 </button>

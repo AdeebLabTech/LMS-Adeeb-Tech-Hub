@@ -38,3 +38,36 @@
     pointer-events: none;
     z-index: -1;
 }
+
+/* Keep non-square contact icons (email/web PNGs) at natural aspect ratio in
+   both browser preview and html2canvas PDF export (html2canvas ignores object-fit). */
+.letter-scope .letter .contact .contact-row {
+    display: flex;
+    align-items: center;
+    gap: 1.2cqw;
+}
+
+.letter-scope .letter .contact .ic-wrap {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 3cqw;
+    height: 2.3cqw;
+    flex-shrink: 0;
+}
+
+.letter-scope .letter .contact .ic {
+    display: block;
+    width: auto;
+    height: 2.1cqw;
+    max-width: 100%;
+    max-height: 100%;
+    margin: 0;
+    object-fit: contain;
+}
+
+/* Lift CEO cursive signature slightly higher without moving the underline or name */
+.letter-scope .letter .sign-col .signature {
+    transform: translateY(-1.2cqw) rotate(-3deg);
+    margin-bottom: 0;
+}

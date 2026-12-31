@@ -5,17 +5,18 @@ import { useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import { io } from 'socket.io-client';
 import {
-    Clock, CheckCircle, BookOpen, CreditCard, Users, TrendingUp, Bell, Video, ExternalLink, MessageSquare, Timer
+    Clock, CheckCircle, BookOpen, CreditCard, Users, TrendingUp, Bell, Video, ExternalLink, MessageSquare, Timer, Download, FileText
 } from 'lucide-react';
 import StatCard from '../../components/ui/StatCard';
 import Badge from '../../components/ui/Badge';
 import GamesCard from '../../components/dashboard/GamesCard';
 import QuizBattleCard from '../../components/dashboard/QuizBattleCard';
 import LiveClassBanner, { liveClassPrimaryButtonClass, liveClassDisabledButtonClass } from '../../components/dashboard/LiveClassBanner';
-import { enrollmentAPI, assignmentAPI, feeAPI, liveClassAPI, chatAPI, settingsAPI, attendanceAPI } from '../../services/api';
+import { enrollmentAPI, assignmentAPI, feeAPI, liveClassAPI, chatAPI, settingsAPI, attendanceAPI, certificateAPI } from '../../services/api';
 import { getCourseIcon } from '../../utils/courseIcons';
 import { calculateOutstandingFees, hasOverdueInstallment } from '../../utils/feeHelpers';
 import { formatDate } from '../../utils/dateFormatter';
+import { downloadOfferLetterPdf } from '../../letters/generateCertificate';
 import { useTranslation } from 'react-i18next';
 import { requestNotificationPermission, showTaskNotification, showGradingNotification, showAttendanceNotification } from '../../utils/desktopNotifications';
 import { getSocketURL } from '../../config/apiBaseUrl';
@@ -162,6 +163,38 @@ const InternDashboard = () => {
         }
     };
 
+    const handleDownloadOfferLetter = async (e, url, title, courseObj = null, offerDoc = null) => {
+        e.stopPropagation();
+        const safeName = String(title || 'course').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'course';
+        try {
+            await downloadOfferLetterPdf({
+                user,
+                course: courseObj || { title },
+                certificate: offerDoc,
+                filename: `offer-letter-${safeName}.pdf`,
+            });
+            return;
+        } catch (err) {
+            console.error('Fresh offer letter download failed, falling back to stored file:', err);
+        }
+        if (!url) return;
+        try {
+            const response = await fetch(url);
+            if (!response.ok) throw new Error('Download failed');
+            const blob = await response.blob();
+            const objectUrl = URL.createObjectURL(blob);
+            const anchor = document.createElement('a');
+            anchor.href = objectUrl;
+            anchor.download = `offer-letter-${safeName}.pdf`;
+            document.body.appendChild(anchor);
+            anchor.click();
+            anchor.remove();
+            setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+        } catch {
+            window.open(url, '_blank', 'noopener,noreferrer');
+        }
+    };
+
     const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
     const fetchDashboardData = async () => {
@@ -180,9 +213,28 @@ const InternDashboard = () => {
                 console.error('Chat unread fetch failed', e);
             }
 
+            // Fetch assigned certificates / offer letters
+            let myOfferLetters = [];
+            try {
+                const certRes = await certificateAPI.getMy();
+                const allCerts = certRes.data.allCertificates || certRes.data.certificates || [];
+                myOfferLetters = allCerts.filter(
+                    (c) =>
+                        c?.certificateLink &&
+                        (Boolean(c?.isOfferLetter) ||
+                            c?.template === 'internship-offer-letter' ||
+                            (typeof c?.certificateLink === 'string' && /\/offer-letter-/i.test(c.certificateLink)))
+                );
+            } catch (e) {
+                console.error('Offer letter fetch failed', e);
+            }
+
             const courses = data.map(e => {
                 const courseId = e.course?._id || e._id;
                 const unread = chatData.find(c => String(c._id) === String(courseId))?.totalUnread || 0;
+                const offerLetter = myOfferLetters.find(
+                    c => String(c.course?._id || c.course) === String(courseId)
+                );
                 
                 return {
                     ...e,
@@ -190,6 +242,7 @@ const InternDashboard = () => {
                     title: e.course?.title || 'Unknown Program',
                     isActive: e.isActive,
                     unreadMessages: unread,
+                    offerLetter,
                     isCompleted: e.status === 'completed',
                     isFirstMonthVerified: e.installments?.[0]?.status === 'verified',
                     durationMonths: e.course?.durationMonths
@@ -258,6 +311,21 @@ const InternDashboard = () => {
                     iconBg: 'bg-primary/10',
                     iconColor: 'text-primary',
                     onClick: () => navigate(`/${role}/courses`, { state: { activeTab: 'completed' } }),
+                },
+                {
+                    title: 'Offer Letters',
+                    value: myOfferLetters.length.toString(),
+                    icon: FileText,
+                    iconBg: 'bg-emerald-100 dark:bg-emerald-900/20',
+                    iconColor: 'text-emerald-600 dark:text-emerald-400',
+                    onClick: () =>
+                        navigate(`/${role}/courses`, {
+                            state: {
+                                activeTab: courses.some(c => c.offerLetter && !c.isCompleted)
+                                    ? 'enrolled'
+                                    : 'completed',
+                            },
+                        }),
                 },
                 {
                     title: t('dashboard.totalPending'),
@@ -385,7 +453,7 @@ const InternDashboard = () => {
             </motion.div>
 
             {/* Stats Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 lg:gap-6">
                 {stats.map((stat, index) => (
                     <motion.div
                         key={stat.title}
@@ -482,7 +550,17 @@ const InternDashboard = () => {
                                         </p>
                                     </div>
                                 </div>
-                                <div className="flex gap-2">
+                                <div className="flex flex-wrap gap-2">
+                                    {enrollment.offerLetter?.certificateLink && (
+                                        <button
+                                            type="button"
+                                            onClick={(e) => handleDownloadOfferLetter(e, enrollment.offerLetter.certificateLink, enrollment.course?.title, enrollment.course, enrollment.offerLetter)}
+                                            className="inline-flex items-center gap-1.5 px-4 py-2.5 text-[10px] font-black uppercase tracking-widest text-white bg-emerald-600 rounded-xl hover:bg-emerald-700 transition-all active:scale-95"
+                                        >
+                                            <Download className="w-3.5 h-3.5" />
+                                            Offer Letter
+                                        </button>
+                                    )}
                                     {enrollment.installments?.[0]?.status !== 'verified' ? (
                                         <button
                                             onClick={(e) => { e.stopPropagation(); navigate(`/${role}/fees`); }}

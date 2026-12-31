@@ -1,5 +1,6 @@
 import DEFAULTS from './defaults.json';
 import { LETTER_LABELS } from './index';
+import { toMonthsDuration } from '../utils/duration';
 
 /**
  * Maps the three auto-generated certificate types onto the Adeeb letter
@@ -96,7 +97,20 @@ function certificateNo(certificate, user) {
 }
 
 function durationOf(certificate, course) {
-    return String(certificate?.duration || course?.duration || '').trim();
+    return toMonthsDuration(String(certificate?.duration || course?.duration || '').trim());
+}
+
+/**
+ * Campus city of the person/course this letter is for: "Bahawalpur" or
+ * "Islamabad" — whichever appears first in the user / certificate / course
+ * fields. Used to auto-fill the company line ("Adeeb Technology Hub <city>").
+ */
+function campusCityOf(...sources) {
+    for (const src of sources) {
+        const m = String(src || '').match(/bahawalpur|islamabad/i);
+        if (m) return m[0].charAt(0).toUpperCase() + m[0].slice(1).toLowerCase();
+    }
+    return '';
 }
 
 function studentBody({ name, rollNo, courseTitle, duration, issueDate }) {
@@ -150,14 +164,38 @@ export function buildCertificateLetterData({
             letterTitle: base.letterTitle || 'INTERNSHIP OFFER LETTER',
             candidateName: name,
             position: courseTitle || 'Intern',
-            company: shared.signatoryCompany || 'Adeeb Technology Hub',
+            // Company = company + the intern's own campus city, auto-detected
+            // (Bahawalpur / Islamabad) from the user's registered campus.
+            company: (() => {
+                const companyBase = shared.signatoryCompany || 'Adeeb Technology Hub';
+                const city = campusCityOf(
+                    user.campusCity, user.cityToAttend, user.city, user.location,
+                    certificate.campusCity, certificate.location,
+                    course.location, course.city,
+                );
+                if (!city || companyBase.toLowerCase().includes(city.toLowerCase())) return companyBase;
+                return `${companyBase} ${city}`;
+            })(),
             duration: duration || '3 Months',
             hoursPerDay: base.hoursPerDay || '3 Hours/Day',
             paymentType: base.paymentType || 'Unpaid',
-            location: base.location || 'Adeeb Technology Hub, Bahawalpur',
+            location: (() => {
+                const city = campusCityOf(
+                    user.campusCity, user.cityToAttend, user.city, user.location,
+                    certificate.campusCity, certificate.location,
+                    course.location, course.city,
+                );
+                if (base.location) {
+                    return city ? String(base.location).replace(/bahawalpur|islamabad/i, city) : base.location;
+                }
+                return `Adeeb Technology Hub, ${city || 'Bahawalpur'}`;
+            })(),
             acceptanceEmail: shared.email || base.acceptanceEmail || '',
             letterDate: fmtShort(today),
             refNo: rollNo,
+            // Fixed line above the signature block — always the classic text
+            // unless the admin overrides it in Letter Pad.
+            acknowledgeHeading: base.acknowledgeHeading || 'Acknowledged & accepted by:',
             internName: name,
             internTitle: `Intern – (${courseTitle || 'Trainee'})`,
             internDateLabel: base.internDateLabel || 'Date:',

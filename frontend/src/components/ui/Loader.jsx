@@ -11,12 +11,16 @@ const Loader = ({ message = 'Loading...', size = 'md' }) => {
     };
 
     const [src, setSrc] = useState(getLoadingGifUrl());
+    const [imgError, setImgError] = useState(false);
 
     useEffect(() => {
         let mounted = true;
         const sync = () => {
             refreshLoadingGifUrl().then(url => {
-                if (mounted) setSrc(url);
+                if (mounted) {
+                    setImgError(false);
+                    setSrc(url);
+                }
             });
         };
         sync();
@@ -28,25 +32,54 @@ const Loader = ({ message = 'Loading...', size = 'md' }) => {
         };
     }, []);
 
+    const hasCustomGif = Boolean(src && src !== DEFAULT_LOADING_GIF && !imgError);
+
     return (
         <div role="status" aria-label={message || 'Loading'} className="flex flex-col items-center justify-center p-8 min-h-[60vh] w-full h-full flex-1">
-            <motion.div
-                initial={{ opacity: 0, scale: 0.8 }}
-                animate={{ opacity: 1, scale: 1 }}
-                className="relative"
-            >
-                <img
-                    src={src}
-                    alt="Loading..."
-                    decoding="sync"
-                    className={`${sizeClasses[size] || sizeClasses.md} object-contain`}
-                    style={{ imageRendering: 'auto' }}
-                    onError={(e) => {
-                        e.target.onerror = null;
-                        e.target.src = DEFAULT_LOADING_GIF;
-                    }}
-                />
-            </motion.div>
+            {hasCustomGif ? (
+                <motion.div
+                    initial={{ opacity: 0, scale: 0.8 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    className="relative"
+                >
+                    <img
+                        src={src}
+                        alt="Loading..."
+                        decoding="sync"
+                        className={`${sizeClasses[size] || sizeClasses.md} object-contain`}
+                        style={{ imageRendering: 'auto' }}
+                        onError={() => setImgError(true)}
+                    />
+                </motion.div>
+            ) : (
+                <motion.div
+                    initial={{ opacity: 0, scale: 0.92 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    className="flex flex-col items-center gap-4"
+                >
+                    <div className="relative flex items-center justify-center">
+                        <div className="absolute inset-0 rounded-full bg-primary/15 blur-xl animate-pulse" />
+                        <div className="h-24 w-24 sm:h-28 sm:w-28 rounded-full border-4 border-primary/20 border-t-primary animate-spin" />
+                        <img
+                            src="/logo.png"
+                            alt="LMS Adeeb Tech Hub"
+                            className="absolute h-16 w-16 sm:h-20 sm:w-20 rounded-full object-contain bg-white dark:bg-slate-900 p-1 shadow-sm"
+                        />
+                    </div>
+                    <div className="h-1.5 w-36 overflow-hidden rounded-full bg-gray-200 dark:bg-white/10">
+                        <motion.div
+                            className="h-full w-1/2 rounded-full bg-gradient-to-r from-primary to-amber-400"
+                            animate={{ x: ['-100%', '200%'] }}
+                            transition={{ duration: 1.2, repeat: Infinity, ease: 'easeInOut' }}
+                        />
+                    </div>
+                    {message && (
+                        <p className="text-xs font-bold uppercase tracking-widest text-gray-500 dark:text-gray-400">
+                            {message}
+                        </p>
+                    )}
+                </motion.div>
+            )}
         </div>
     );
 };

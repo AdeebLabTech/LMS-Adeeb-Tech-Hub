@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-    FileText, Save, Printer, Download, CheckCircle, Type, Palette,
+    FileText, Save, Download, CheckCircle, Type, Palette,
 } from 'lucide-react';
 import Loader, { ButtonLoader } from '../../components/ui/Loader';
 import PageHeader from '../../components/shared/PageHeader';
@@ -9,7 +9,7 @@ import AssignScreenButton from '../../components/admin/AssignScreenButton';
 import { LETTER_TYPES, LETTER_LABELS } from '../../letters/index';
 import { useLetterPreview } from '../../letters/useLetterPreview';
 import { loadLetterDefaults, saveLetterDefaults, DEFAULTS } from '../../letters/letterDefaults';
-import { letterMountToPdf, downloadBlob, printLetterWindow } from '../../letters/pdf';
+import { letterMountToPdf, downloadBlob } from '../../letters/pdf';
 
 /** Fields that hold (possibly multi-line / HTML) content rather than one value. */
 const HTML_FIELDS = ['bodyHtml', 'termsHtml', 'copyHtml', 'footerServices'];
@@ -264,14 +264,6 @@ const LaterPaid = () => {
                                 <ButtonLoader isLoading={isExporting} icon={<Download className="h-4 w-4" />}>
                                     Download PDF
                                 </ButtonLoader>
-                            </button>
-                            <button
-                                onClick={() => printLetterWindow(tab, mountRef.current)}
-                                disabled={!ready}
-                                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 rounded-2xl border border-gray-200 bg-white px-6 py-3.5 text-[10px] font-black uppercase tracking-widest text-gray-600 transition-all hover:border-primary hover:text-primary disabled:opacity-50"
-                            >
-                                <Printer className="h-4 w-4" />
-                                Print
                             </button>
                         </div>
                     </div>

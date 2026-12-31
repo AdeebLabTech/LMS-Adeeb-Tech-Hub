@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { lmsUpdateAPI } from './api';
 
 const STORAGE_KEY = 'activeLoadingGif';
-export const DEFAULT_LOADING_GIF = 'https://media.giphy.com/media/3o7bu3XilJ5BOiSGic/giphy.gif';
+export const DEFAULT_LOADING_GIF = '/logo.png';
 let cachedUrl = '';
 let inflight = null;
 
