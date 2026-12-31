@@ -14,6 +14,8 @@ import { courseAPI, enrollmentAPI, certificateAPI, assignmentAPI, dailyTaskAPI, 
 import { getCourseIcon, getCourseColor, getCourseStyle } from '../../utils/courseIcons';
 import { formatDate } from '../../utils/dateFormatter';
 import { downloadOfferLetterPdf } from '../../letters/generateCertificate';
+import RichTextContent from '../../components/ui/RichTextContent';
+import { stripHtmlToText } from '../../utils/richText';
 
 const CITY_OPTIONS = [
     { value: 'Bahawalpur', label: 'Bahawalpur' },
@@ -538,15 +540,23 @@ const BrowseCourses = () => {
                             {/* Course Content */}
                             <div className="p-3 sm:p-5">
                                 <h3 className="font-bold text-[15px] sm:text-base text-gray-900 dark:text-white mb-1 sm:mb-2 line-clamp-2 leading-snug">{course.title}</h3>
-                                <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 mb-1.5 sm:mb-2 line-clamp-2">{course.description}</p>
-                                {course.description?.length > 100 && (
-                                    <button
-                                        onClick={() => { setSelectedCourse(course); setViewModalOpen(true); }}
-                                        className="text-xs text-primary hover:text-primary font-medium mt-1 mb-4"
-                                    >
-                                        Read more
-                                    </button>
-                                )}
+                                {(() => {
+                                    const plainDesc = stripHtmlToText(course.description);
+                                    const hasRichDesc = typeof course.description === 'string' && /<(h[1-6]|ul|ol|li|strong|b|em|i|u|blockquote|a)\b/i.test(course.description);
+                                    return (
+                                        <>
+                                            <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 mb-1.5 sm:mb-2 line-clamp-2">{plainDesc}</p>
+                                            {(plainDesc.length > 100 || hasRichDesc) && (
+                                                <button
+                                                    onClick={() => { setSelectedCourse(course); setViewModalOpen(true); }}
+                                                    className="text-xs text-primary hover:text-primary font-medium mt-1 mb-4"
+                                                >
+                                                    Read more
+                                                </button>
+                                            )}
+                                        </>
+                                    );
+                                })()}
 
                                 {/* Teachers */}
                                 <div className="mb-2.5 sm:mb-4">
@@ -761,7 +771,7 @@ const BrowseCourses = () => {
                     <div className="space-y-6">
                         <div className="p-4 bg-gray-50 rounded-xl">
                             <h3 className="font-semibold text-gray-900 mb-2">{selectedCourse.title}</h3>
-                            <p className="text-sm text-gray-500 whitespace-pre-wrap leading-relaxed">{selectedCourse.description}</p>
+                            <RichTextContent html={selectedCourse.description} className="text-sm text-gray-500" />
                             <div className="flex items-center gap-4 mt-3 text-sm text-gray-500">
                                 <span className="flex items-center gap-1">
                                     <Calendar className="w-4 h-4" />
@@ -920,9 +930,7 @@ const BrowseCourses = () => {
                         </div>
                         <div className="p-4 border border-gray-100 rounded-xl bg-white">
                             <h4 className="font-medium text-gray-900 mb-2">Description</h4>
-                            <p className="text-sm text-gray-600 leading-relaxed whitespace-pre-wrap">
-                                {selectedCourse.description}
-                            </p>
+                            <RichTextContent html={selectedCourse.description} className="text-sm text-gray-600" />
                         </div>
                         <div className="flex justify-end pt-2">
                             <button

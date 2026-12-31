@@ -85,14 +85,14 @@
   white-space: nowrap; transform: scaleY(1.18); transform-origin: right center;
 }
 .student-cert-scope .cert-presented {
-  top: 23cqw; left: 16cqw; right: 12cqw; text-align: center;
-  font-size: 2.0cqw; font-weight: 600; color: #111; letter-spacing: 0.015em;
+  top: 23cqw; left: 14cqw; right: 14cqw; text-align: center;
+  font-size: 1.65cqw; font-weight: 600; color: #111; letter-spacing: 0.015em;
   white-space: nowrap; overflow: hidden;
 }
 .student-cert-scope .cert-name {
-  top: 25.6cqw; left: 16cqw; right: 12cqw; height: 8.8cqw;
+  top: 25.6cqw; left: 14cqw; right: 14cqw; height: 8.8cqw;
   display: flex; align-items: center; justify-content: center; text-align: center;
-  font-size: 5.75cqw; font-weight: 800; line-height: 1.08;
+  font-size: 4.8cqw; font-weight: 800; line-height: 1.08;
   white-space: nowrap; overflow: hidden;
 }
 .student-cert-scope .cert-skills {
@@ -120,11 +120,11 @@
   font-size: 1.6cqw; line-height: 1.36; color: #222; overflow-wrap: anywhere;
 }
 .student-cert-scope .cert-desc b { color: #111; }
-.student-cert-scope .cert-date { top: 55.6cqw; left: 14cqw; width: 22cqw; text-align: center; }
+.student-cert-scope .cert-date { top: 57.8cqw; left: 14cqw; width: 22cqw; text-align: center; }
 .student-cert-scope .cert-date .date-label { font-size: 1.65cqw; font-weight: 600; line-height: 1.1; }
 .student-cert-scope .cert-date .date-line { height: 0.22cqw; background: var(--accent, #f58220); margin: 0.7cqw 0; }
 .student-cert-scope .cert-date .date-value { font-size: 1.2cqw; font-weight: 400; line-height: 1.1; color: #111; white-space: nowrap; }
-.student-cert-scope .cert-qr { top: 52.5cqw; left: 50%; transform: translateX(-50%); width: 13cqw; text-align: center; }
+.student-cert-scope .cert-qr { top: 54.7cqw; left: 50%; transform: translateX(-50%); width: 13cqw; text-align: center; }
 .student-cert-scope .cert-qr img {
   width: 11.2cqw; height: 11.2cqw; display: block; margin: 0 auto;
   border: 0.22cqw solid #0b3d6e; border-radius: 0.5cqw; background: #fff; padding: 0.35cqw;
@@ -133,7 +133,7 @@
   font-size: 0.95cqw; font-weight: 700; line-height: 1.1; color: #111; letter-spacing: 0.03em;
   margin-top: 0.55cqw; white-space: nowrap; overflow: hidden; text-align: center;
 }
-.student-cert-scope .cert-sign { top: 55.4cqw; right: 13.5cqw; width: 25cqw; text-align: center; }
+.student-cert-scope .cert-sign { top: 57.6cqw; right: 13.5cqw; width: 25cqw; text-align: center; }
 .student-cert-scope .cert-sign .sign-name { font-size: 1.65cqw; font-weight: 800; line-height: 1.05; white-space: nowrap; overflow: hidden; }
 .student-cert-scope .cert-sign .sign-title { font-size: 1.02cqw; font-weight: 700; line-height: 1.05; margin-top: 0.15cqw; letter-spacing: 0.05em; white-space: nowrap; overflow: hidden; }
 .student-cert-scope .cert-sign .sign-line { height: 0.22cqw; background: var(--accent, #f58220); margin: 0.5cqw 0 0.2cqw; }

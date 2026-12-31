@@ -106,10 +106,10 @@ const StudentCertificateCanvas = ({ data }) => {
             </div>
 
             {data.presentedTo && (
-                <div className="cert-presented" data-fit="2.0">{data.presentedTo}</div>
+                <div className="cert-presented" data-fit="1.65">{data.presentedTo}</div>
             )}
 
-            <div className="cert-name" data-fit="5.75" style={{ color: data.nameColor || heading }}>
+            <div className="cert-name" data-fit="4.8" style={{ color: data.nameColor || heading }}>
                 {fullName}
             </div>
 

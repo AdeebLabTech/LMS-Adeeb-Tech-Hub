@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import {
     Search,
@@ -22,6 +22,8 @@ import { getCourseIcon, getCourseColor, getCourseStyle } from '../../utils/cours
 import Loader, { ButtonLoader } from '../../components/ui/Loader';
 import AssignScreenButton from '../../components/admin/AssignScreenButton';
 import PageHeader from '../../components/shared/PageHeader';
+import RichTextEditor from '../../components/ui/RichTextEditor';
+import { isRichTextEmpty, stripHtmlToText } from '../../utils/richText';
 
 
 const CourseManagement = () => {
@@ -36,14 +38,6 @@ const CourseManagement = () => {
     const [selectedStatus, setSelectedStatus] = useState('all'); // 'all', 'active', 'completed'
     const [error, setError] = useState('');
     const [imagePreview, setImagePreview] = useState(null);
-    const descRef = useRef(null);
-
-    useEffect(() => {
-        if (isModalOpen && descRef.current) {
-            descRef.current.style.height = 'auto';
-            descRef.current.style.height = descRef.current.scrollHeight + 'px';
-        }
-    }, [isModalOpen]);
     const [formData, setFormData] = useState({
         title: '',
         description: '',
@@ -171,6 +165,10 @@ const CourseManagement = () => {
 
     const handleSubmit = async (e) => {
         e.preventDefault();
+        if (isRichTextEmpty(formData.description)) {
+            setError('Please enter a course description.');
+            return;
+        }
         setIsLoading(true);
         setError('');
 
@@ -404,7 +402,7 @@ const CourseManagement = () => {
                         })()}
 
                         <h3 className="font-bold text-gray-900 mb-2">{course.title}</h3>
-                        <p className="text-sm text-gray-500 mb-4 line-clamp-2">{course.description}</p>
+                        <p className="text-sm text-gray-500 mb-4 line-clamp-2">{stripHtmlToText(course.description)}</p>
 
                         {/* Teachers */}
                         <div className="mb-3">
@@ -572,22 +570,11 @@ const CourseManagement = () => {
                         <label className="block text-sm font-medium text-gray-700 mb-2">
                             Description <span className="text-red-500">*</span>
                         </label>
-                        <textarea
-                            ref={descRef}
+                        <RichTextEditor
                             value={formData.description}
-                            onChange={(e) => {
-                                setFormData({ ...formData, description: e.target.value });
-                                e.target.style.height = 'auto';
-                                e.target.style.height = e.target.scrollHeight + 'px';
-                            }}
-                            onInput={(e) => {
-                                e.target.style.height = 'auto';
-                                e.target.style.height = e.target.scrollHeight + 'px';
-                            }}
+                            onChange={(html) => setFormData((prev) => ({ ...prev, description: html }))}
                             placeholder="Detailed course description..."
-                            rows={4}
-                            className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all resize-none overflow-hidden"
-                            required
+                            minHeight="180px"
                         />
                     </div>
 

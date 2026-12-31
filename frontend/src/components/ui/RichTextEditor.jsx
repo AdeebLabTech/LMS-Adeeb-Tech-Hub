@@ -186,7 +186,6 @@ const RichTextEditor = ({
             <div className="rich-text-editor__toolbar flex flex-wrap items-center gap-0.5 p-2 border-b border-gray-100 dark:border-slate-800 bg-gray-50/80 dark:bg-slate-800/80">
                 <select
                     value={getHeadingValue()}
-                    onMouseDown={(e) => e.preventDefault()}
                     onChange={(e) => applyHeading(e.target.value)}
                     disabled={disabled}
                     className="h-9 px-2 mr-1 text-xs font-bold text-gray-700 dark:text-gray-300 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-600 rounded-lg outline-none focus:border-primary cursor-pointer"

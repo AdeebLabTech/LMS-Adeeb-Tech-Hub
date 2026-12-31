@@ -184,6 +184,7 @@ const CertificateManagement = () => {
                 return {
                     id: course._id,
                     name: course.title,
+                    description: course.description || '',
                     location: course.location || course.city || 'Unknown',
                     city: course.city || course.location || 'Unknown',
                     targetAudience: course.targetAudience || 'students',

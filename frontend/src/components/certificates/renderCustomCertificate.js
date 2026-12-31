@@ -97,6 +97,106 @@ function getPresetSkillsForCourse(courseTitle) {
     return preset ? preset.skills.join('\n') : '';
 }
 
+function cleanSkillItem(text) {
+    return String(text || '')
+        .replace(/^[\s•·\-*–—]+/, '')
+        .replace(/^\d+[.)]\s+/, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+/**
+ * Extract bullet/numbered list points from under a "Skills" heading inside a
+ * course description (supports both RichTextEditor HTML and plain text).
+ */
+export function extractSkillsFromDescription(description) {
+    const raw = String(description || '').trim();
+    if (!raw) return '';
+
+    const isSkillsHeading = (text) => {
+        const t = String(text || '').replace(/\s+/g, ' ').trim();
+        return Boolean(t) && t.length <= 60 && /\bskills?\b/i.test(t);
+    };
+
+    if (/<[a-z][\s\S]*>/i.test(raw) && typeof DOMParser !== 'undefined') {
+        try {
+            const doc = new DOMParser().parseFromString(raw, 'text/html');
+            const headings = Array.from(doc.body.querySelectorAll('h1, h2, h3, h4, h5, h6, strong, b'));
+            const skillsHeading = headings.find((el) => {
+                if (el.tagName === 'STRONG' || el.tagName === 'B') {
+                    const parent = el.parentElement;
+                    if (!parent || parent !== doc.body && !/^P|DIV$/i.test(parent.tagName)) return false;
+                    return parent.textContent.trim().length <= 60 && isSkillsHeading(el.textContent);
+                }
+                return isSkillsHeading(el.textContent);
+            });
+
+            if (skillsHeading) {
+                const startEl =
+                    (skillsHeading.tagName === 'STRONG' || skillsHeading.tagName === 'B') &&
+                    skillsHeading.parentElement &&
+                    skillsHeading.parentElement !== doc.body
+                        ? skillsHeading.parentElement
+                        : skillsHeading;
+
+                const items = [];
+                let node = startEl.nextElementSibling;
+                while (node) {
+                    if (/^H[1-6]$/i.test(node.tagName)) break;
+                    if (/^(UL|OL)$/i.test(node.tagName)) {
+                        node.querySelectorAll('li').forEach((li) => {
+                            const cleaned = cleanSkillItem(li.textContent);
+                            if (cleaned) items.push(cleaned);
+                        });
+                    } else if (/^(P|DIV)$/i.test(node.tagName)) {
+                        const text = node.textContent.trim();
+                        if (!text) {
+                            node = node.nextElementSibling;
+                            continue;
+                        }
+                        if (items.length > 0 && /:\s*$/.test(text)) break;
+                        const cleaned = cleanSkillItem(text);
+                        if (cleaned) items.push(cleaned);
+                    }
+                    node = node.nextElementSibling;
+                }
+
+                if (items.length > 0) return items.join('\n');
+            }
+        } catch {
+            /* fall back to plain-text parsing */
+        }
+    }
+
+    // Plain-text fallback
+    const lines = raw.replace(/<[^>]+>/g, '\n').split(/\r?\n/);
+    const idx = lines.findIndex((line) => isSkillsHeading(line.replace(/:.*$/, '')));
+    if (idx === -1) return '';
+
+    const items = [];
+    const sameLineAfterColon = lines[idx].split(':').slice(1).join(':').trim();
+    if (sameLineAfterColon) {
+        sameLineAfterColon
+            .split(/[,•|]+/)
+            .map(cleanSkillItem)
+            .filter(Boolean)
+            .forEach((s) => items.push(s));
+    }
+
+    for (let i = idx + 1; i < lines.length; i += 1) {
+        const line = lines[i].trim();
+        if (!line) {
+            if (items.length > 0) break;
+            continue;
+        }
+        if (items.length > 0 && /:\s*$/.test(line) && !/^[•·\-*]/.test(line)) break;
+        const cleaned = cleanSkillItem(line);
+        if (cleaned) items.push(cleaned);
+    }
+
+    return items.join('\n');
+}
+
 /** Auto-fill Student Certificate data from the selected LMS student + course. */
 export function buildStudentCertData({ student = {}, course = {}, certificate = {}, overrides = {} } = {}) {
     const courseTitle = overrides.course ?? course.title ?? course.name ?? certificate?.skills ?? '';
@@ -105,18 +205,26 @@ export function buildStudentCertData({ student = {}, course = {}, certificate = 
     const passoutDate = overrides.passoutDate ?? certificate?.passoutDate ?? new Date();
     const prefix = isFemale(student.gender) ? 'MS.' : 'MR.';
 
-    // Turn existing comma/newline skills into one-per-line list. When empty (or
-    // equal to the course title), fall back to the saved course preset list.
+    // Priority:
+    // 1. Real saved multi-item skills list (newline/comma separated) on the certificate
+    // 2. Skills extracted from the course description's "Skills" heading (HTML or plain text)
+    // 3. Built-in course preset list (e.g., Basic Computer (IT))
+    // 4. Existing single-value certificate.skills fallback
     const rawSkills = String(certificate?.skills || '').trim();
-    const isJustCourseTitle =
-        rawSkills &&
-        courseTitle &&
-        rawSkills.toLowerCase() === String(courseTitle).trim().toLowerCase();
+    const hasSavedSkillsList = rawSkills.includes('\n') || rawSkills.includes(',');
+    const descriptionSkills = extractSkillsFromDescription(course?.description);
     const presetSkills = getPresetSkillsForCourse(courseTitle);
-    const skillsLines =
-        rawSkills && !isJustCourseTitle
-            ? rawSkills.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean).join('\n')
-            : presetSkills || rawSkills;
+
+    let skillsLines = '';
+    if (hasSavedSkillsList) {
+        skillsLines = rawSkills.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean).join('\n');
+    } else if (descriptionSkills) {
+        skillsLines = descriptionSkills;
+    } else if (presetSkills) {
+        skillsLines = presetSkills;
+    } else if (rawSkills) {
+        skillsLines = rawSkills;
+    }
 
     return {
         kind: 'student',
@@ -326,8 +434,8 @@ export async function drawStudentCertificateCanvas(d) {
     fitText(d.title, bx + bw - 1.4 * U, bannerTop, 4.65 * U, '800', '#ffffff', 'right', bw - 9.4 * U, 1.18);
     fitText(d.subtitle, bx + bw - 1.4 * U, bannerTop + titleH, 2.2 * U, '600', accent, 'right', bw - 9.4 * U, 1.18);
 
-    fitText(d.presentedTo, 52 * U, 23 * U, 2.0 * U, '600', '#111111', 'center', 72 * U);
-    fitText(certificateFullName(d), 52 * U, 30 * U, 5.75 * U, '800', d.nameColor || heading, 'center', 72 * U, 0, true);
+    fitText(d.presentedTo, 50 * U, 23 * U, 1.65 * U, '600', '#111111', 'center', 72 * U);
+    fitText(certificateFullName(d), 50 * U, 30 * U, 4.8 * U, '800', d.nameColor || heading, 'center', 72 * U, 0, true);
 
     const skills = String(d.skills || '').split('\n').map((s) => s.trim()).filter(Boolean);
     if (d.showSkills && skills.length) {
@@ -408,15 +516,15 @@ export async function drawStudentCertificateCanvas(d) {
         });
     })();
 
-    fitText(d.dateLabel, 25 * U, 55.6 * U, 1.65 * U, '600', heading, 'center', 22 * U);
+    fitText(d.dateLabel, 25 * U, 57.8 * U, 1.65 * U, '600', heading, 'center', 22 * U);
     ctx.fillStyle = accent;
-    ctx.fillRect(14 * U, 58.12 * U, 22 * U, 0.22 * U);
-    fitText(d.issueDate, 25 * U, 59.04 * U, 1.2 * U, '400', '#111111', 'center', 22 * U);
+    ctx.fillRect(14 * U, 60.32 * U, 22 * U, 0.22 * U);
+    fitText(d.issueDate, 25 * U, 61.24 * U, 1.2 * U, '400', '#111111', 'center', 22 * U);
 
     if (qr) {
         const q = 11.2 * U;
         const qx = W / 2 - q / 2;
-        const qy = 52.5 * U;
+        const qy = 54.7 * U;
         ctx.fillStyle = '#fff';
         ctx.fillRect(qx, qy, q, q);
         ctx.drawImage(qr, qx + 0.35 * U, qy + 0.35 * U, q - 0.7 * U, q - 0.7 * U);
@@ -427,16 +535,16 @@ export async function drawStudentCertificateCanvas(d) {
     }
 
     const sx = 74 * U;
-    fitText(d.signatoryName, sx, 55.4 * U, 1.65 * U, '800', heading, 'center', 25 * U);
-    fitText(d.signatoryTitle, sx, 57.28 * U, 1.02 * U, '700', heading, 'center', 25 * U);
+    fitText(d.signatoryName, sx, 57.6 * U, 1.65 * U, '800', heading, 'center', 25 * U);
+    fitText(d.signatoryTitle, sx, 59.48 * U, 1.02 * U, '700', heading, 'center', 25 * U);
     ctx.fillStyle = accent;
-    ctx.fillRect(61.5 * U, 58.85 * U, 25 * U, 0.22 * U);
+    ctx.fillRect(61.5 * U, 61.05 * U, 25 * U, 0.22 * U);
     if (d.signatureText && d.signatureText.trim()) {
         ctx.font = `400 ${3.0 * U}px "Allison Script","Segoe Script",cursive`;
         ctx.fillStyle = d.signatureColor || '#008000';
         ctx.textAlign = 'center';
         ctx.save();
-        ctx.translate(sx, 58.57 * U);
+        ctx.translate(sx, 60.77 * U);
         ctx.rotate((-4 * Math.PI) / 180);
         ctx.fillText(d.signatureText, 0, 0, 24 * U);
         ctx.restore();
