@@ -1,6 +1,6 @@
 import DEFAULTS from './defaults.json';
 import { LETTER_LABELS } from './index';
-import { toMonthsDuration } from '../utils/duration';
+import { toMonthsDuration, toCertificateDuration, monthsCountText } from '../utils/duration';
 
 /**
  * Maps the three auto-generated certificate types onto the Adeeb letter
@@ -232,9 +232,15 @@ export function buildCertificateLetterData({
     // letter-head (student + internship certificates)
     const courseTitle = course.title || course.name || certificate.skills || '';
     const issueDate = fmtLong(today);
+    // The certificate must never print a date where the duration belongs:
+    // "Jan 2025 - Mar 2025" / "2025-03-20" -> the real month count.
+    const bodyDuration = toCertificateDuration(certificate?.duration ?? course?.duration, {
+        start: user.createdAt ?? null,
+        end: certificate?.passoutDate ?? certificate?.issuedAt ?? null,
+    }) || monthsCountText(course?.durationMonths) || '';
     const body = certType === 'internship'
-        ? internshipBody({ name, rollNo, courseTitle, duration, issueDate })
-        : studentBody({ name, rollNo, courseTitle, duration, issueDate });
+        ? internshipBody({ name, rollNo, courseTitle, duration: bodyDuration, issueDate })
+        : studentBody({ name, rollNo, courseTitle, duration: bodyDuration, issueDate });
 
     return {
         ...shared,

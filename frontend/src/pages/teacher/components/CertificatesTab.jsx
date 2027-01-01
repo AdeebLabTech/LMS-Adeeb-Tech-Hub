@@ -4,6 +4,7 @@ import { Award, User, CheckCircle, Clock as ClockIcon, FileText, Send } from 'lu
 import Badge from '../../../components/ui/Badge';
 import Modal from '../../../components/ui/Modal';
 import { certificateAPI } from '../../../services/api';
+import { toCertificateDuration, monthsCountText } from '../../../utils/duration';
 import Loader, { ButtonLoader } from '../../../components/ui/Loader';
 
 const CertificatesTab = ({ course, students }) => {
@@ -21,7 +22,8 @@ const CertificatesTab = ({ course, students }) => {
     useEffect(() => {
         setFormData({
             skills: course.title || course.name || '',
-            duration: course.duration || '',
+            // Certificates always show months ("3 Months"), never a date.
+            duration: toCertificateDuration(course.duration) || monthsCountText(course.durationMonths) || '',
             notes: ''
         });
     }, [course]);
@@ -143,13 +145,14 @@ const CertificatesTab = ({ course, students }) => {
                     </div>
 
                     <div>
-                        <label className="block text-sm font-bold text-gray-700 mb-1">Duration (e.g. Sep 2019)</label>
+                        <label className="block text-sm font-bold text-gray-700 mb-1">Duration (e.g. 3 Months)</label>
                         <input
                             type="text"
                             value={formData.duration}
                             onChange={(e) => setFormData({ ...formData, duration: e.target.value })}
+                            onBlur={(e) => setFormData((prev) => ({ ...prev, duration: toCertificateDuration(e.target.value) || prev.duration }))}
                             className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary/20 outline-none"
-                            placeholder="Course duration"
+                            placeholder="3 Months"
                         />
                     </div>
 

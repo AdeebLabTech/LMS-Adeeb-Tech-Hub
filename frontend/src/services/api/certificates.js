@@ -23,7 +23,12 @@
  */
 
 import { supabase } from '../../utils/supabase';
-import { toMonthsDuration } from '../../utils/duration';
+import {
+    toCertificateDuration,
+    isDateLikeDuration,
+    monthsTextBetween,
+    monthsCountText,
+} from '../../utils/duration';
 import {
     ok,
     fail,
@@ -367,6 +372,88 @@ function calcMonthsBetween(startInput, endInput = new Date()) {
     return `${months} Month${months > 1 ? 's' : ''}`;
 }
 
+function parseValidDate(value) {
+    if (!value) return null;
+    const d = value instanceof Date ? value : new Date(value);
+    return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/**
+ * Duration for a certificate — ALWAYS months ("3 Months"), never a date.
+ *
+ * The old fallback wrote the course startDate/endDate straight into the
+ * duration column ("Jan 2025 - Mar 2025"), which then printed as a date on
+ * the certificate and the verify pages.
+ *
+ * Value = the real span the student took: earliest known start (course
+ * start -> first fee installment -> enrollment) up to the completion /
+ * passout date; then the configured (internship) course duration; then 3 Months.
+ */
+async function computeCompletionDuration({ userId, courseId, course = null, passoutDate = null, issuedAt = null }) {
+    const end = parseValidDate(passoutDate || issuedAt || new Date());
+    if (!end) return '3 Months';
+
+    const starts = [];
+    const pushStart = (value) => {
+        const d = parseValidDate(value);
+        if (d && d.getTime() <= end.getTime()) starts.push(d);
+    };
+
+    pushStart(course?.startDate);
+
+    let enrollment = null;
+    if (userId && courseId) {
+        try {
+            const { data: feeRows } = await run(
+                supabase
+                    .from('fees')
+                    .select('installments')
+                    .eq('user', userId)
+                    .eq('course', courseId)
+                    .limit(1)
+            );
+            const first = feeRows?.[0]?.installments?.[0];
+            pushStart(first?.dueDate || first?.date);
+        } catch { /* fee record is optional */ }
+
+        try {
+            const { data: rows } = await run(
+                supabase
+                    .from('enrollments')
+                    .select('enrollmentDate, registrationDate, createdAt, internshipDurationMonths')
+                    .eq('user', userId)
+                    .eq('course', courseId)
+                    .limit(1)
+            );
+            enrollment = rows?.[0] || null;
+            pushStart(enrollment?.enrollmentDate);
+            pushStart(enrollment?.registrationDate);
+            pushStart(enrollment?.createdAt);
+        } catch { /* enrollment is optional */ }
+    }
+
+    if (starts.length > 0) {
+        const start = new Date(Math.min(...starts.map((d) => d.getTime())));
+        // Only trust the span when a full calendar month really passed:
+        // enrollments auto-created from a certificate start at `issuedAt`
+        // and would otherwise always read "1 Month".
+        const rawMonths = (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth());
+        if (rawMonths > 0) {
+            const text = monthsTextBetween(start, end);
+            if (text) return text;
+        }
+    }
+
+    return monthsCountText(enrollment?.internshipDurationMonths)
+        || monthsCountText(course?.durationMonths)
+        || '3 Months';
+}
+
+/** Months text for a stored duration, with the passout/issue date as context. */
+function certificateDurationText(duration, end) {
+    return toCertificateDuration(duration, { end: end || null }) || '';
+}
+
 function gradeFromPercentage(pct) {
     if (pct >= 90) return 'A+';
     if (pct >= 85) return 'A';
@@ -655,6 +742,17 @@ export const certificateAPI = {
         const ts = nowISO();
         const isOfferLetter = isOfferLetterTemplate(template);
 
+        // Same rule as `issue`: a certificate always stores months ("3 Months"),
+        // never a date like "Jan 2025 - Mar 2025".
+        const requestedDuration = str(duration || reqDoc.duration || '').trim();
+        const finalDuration = (!requestedDuration || isDateLikeDuration(requestedDuration))
+            ? await computeCompletionDuration({
+                userId: reqDoc.user,
+                courseId: reqDoc.course,
+                passoutDate: isOfferLetter ? null : (passoutDate || reqDoc.passoutDate || null),
+            })
+            : requestedDuration;
+
         // Which documents already exist for this intern + course?
         const rows = await fetchCourseCertificates(reqDoc.user, reqDoc.course);
         const existingOffer = rows.find((r) => isOfferLetterRow(r));
@@ -668,7 +766,7 @@ export const certificateAPI = {
             const offerPatch = {
                 rollNo: rollNo || targetUser.rollNo,
                 skills: skills || reqDoc.skills,
-                duration: duration || reqDoc.duration,
+                duration: finalDuration,
                 certificateLink: certificateLink ?? null,
                 type: type ?? null,
                 template,
@@ -692,7 +790,7 @@ export const certificateAPI = {
             course: reqDoc.course,
             rollNo: rollNo || targetUser.rollNo,
             skills: skills || reqDoc.skills,
-            duration: duration || reqDoc.duration,
+            duration: finalDuration,
             // Offer letters are start-of-internship documents: no completion date.
             passoutDate: isOfferLetter ? null : (passoutDate || reqDoc.passoutDate || null),
             certificateLink: certificateLink ?? null,
@@ -907,6 +1005,39 @@ export const certificateAPI = {
     },
 
     /**
+     * Duration a certificate must store / print: always months
+     * ("3 Months"), never a date like "Jan 2025 - Mar 2025".
+     *
+     * An explicit month value typed by the admin is kept as-is; anything
+     * empty or date-like is replaced by the months the student actually
+     * took (start -> passout date).
+     */
+    resolveDuration: async (data = {}) => {
+        const { userId, courseId, passoutDate, preferred } = data;
+        const explicit = str(preferred || '').trim();
+        if (explicit && !isDateLikeDuration(explicit)) {
+            return toCertificateDuration(explicit) || explicit;
+        }
+
+        let course = null;
+        if (courseId) {
+            try {
+                const { data: rows } = await run(
+                    supabase.from('courses').select('*').eq('_id', str(courseId)).limit(1)
+                );
+                course = rows?.[0] || null;
+            } catch { /* course row is optional */ }
+        }
+
+        return computeCompletionDuration({
+            userId: userId ? str(userId) : null,
+            courseId: courseId ? str(courseId) : null,
+            course,
+            passoutDate: passoutDate || null,
+        });
+    },
+
+    /**
      * POST /api/certificates/issue
      * Issue a course certificate to a student.
      */
@@ -958,33 +1089,18 @@ export const certificateAPI = {
             );
         }
 
-        // Use admin-supplied duration if provided; fallback to fee installment start month, then '3 Months'
+        // Duration must always read as months ("3 Months") — never a date like
+        // "Jan 2025 - Mar 2025" (the old fallback stored the course
+        // startDate/endDate range here). Keep an explicit month value typed by
+        // the admin; otherwise compute the months the student actually took.
         let duration = str(data.duration || '').trim();
-        if (!duration) {
-            const startDate = new Date(course.startDate);
-            const endDate = new Date(course.endDate);
-            if (!Number.isNaN(startDate.getTime()) && !Number.isNaN(endDate.getTime())) {
-                duration = `${startDate.toLocaleDateString('en-US', { month: 'short', year: 'numeric' })} - ${endDate.toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}`;
-            } else {
-                try {
-                    const { data: feeRows } = await run(
-                        supabase
-                            .from('fees')
-                            .select('installments')
-                            .eq('user', uid)
-                            .eq('course', cid)
-                            .limit(1)
-                    );
-                    const feeRecord = feeRows?.[0];
-                    if (Array.isArray(feeRecord?.installments) && feeRecord.installments.length > 0) {
-                        duration = calcMonthsBetween(feeRecord.installments[0].dueDate, new Date()) || '3 Months';
-                    } else {
-                        duration = '3 Months';
-                    }
-                } catch {
-                    duration = '3 Months';
-                }
-            }
+        if (!duration || isDateLikeDuration(duration)) {
+            duration = await computeCompletionDuration({
+                userId: uid,
+                courseId: cid,
+                course,
+                passoutDate,
+            });
         }
 
         const ts = nowISO();
@@ -1068,7 +1184,16 @@ export const certificateAPI = {
         if (passoutDate) patch.passoutDate = passoutDate;
         if (skills) patch.skills = skills;
         if (rollNo) patch.rollNo = rollNo;
-        if (duration) patch.duration = duration;
+        if (duration) {
+            // Course certificates always store months ("3 Months"). Teacher
+            // experience letters keep their "Jan 2024 - Dec 2024" range — it is
+            // read as the joining / ending date on that letter.
+            patch.duration = existing.course && isDateLikeDuration(duration)
+                ? (toCertificateDuration(duration, {
+                    end: passoutDate || existing.passoutDate || existing.issuedAt,
+                }) || duration)
+                : duration;
+        }
         if (certificateLink !== undefined) patch.certificateLink = certificateLink;
         if (type !== undefined) patch.type = type;
         if (template !== undefined) patch.template = template;
@@ -1171,12 +1296,13 @@ export const certificateAPI = {
             attachPicked(enrollments, 'course', 'courses', ['title', 'location']),
         ]);
 
-        // Pre-fetch fees only if any non-teacher certificate lacks a valid duration
+        // Pre-fetch fees only if a non-teacher certificate has no usable months yet
         const needFeeUserIds = [...new Set(
             certificates
                 .filter((c) => {
                     const u = users.find((x) => str(x._id) === refId(c.user));
-                    return u && u.role !== 'teacher' && (!c.duration || String(c.duration).includes('Invalid'));
+                    if (!u || u.role === 'teacher') return false;
+                    return !certificateDurationText(c.duration, c.passoutDate || c.issuedAt);
                 })
                 .map((c) => refId(c.user))
                 .filter(Boolean)
@@ -1293,8 +1419,11 @@ export const certificateAPI = {
                 for (const cert of userCerts) {
                     if (!cert.user) continue;
 
-                    let displayDuration = toMonthsDuration(cert.duration);
-                    if (!cert.duration || String(cert.duration).includes('Invalid')) {
+                    // Never print a date where the duration belongs:
+                    // "Jan 2025 - Mar 2025" / "2025-03-20" -> "3 Months".
+                    const certEnd = cert.passoutDate || cert.issuedAt || null;
+                    let displayDuration = certificateDurationText(cert.duration, certEnd);
+                    if (!displayDuration) {
                         const feeRecord = feeByUserCourse.get(`${uid}:${refId(cert.course)}`);
                         if (Array.isArray(feeRecord?.installments) && feeRecord.installments.length > 0) {
                             const computed = calcMonthsBetween(feeRecord.installments[0].dueDate, cert.issuedAt);

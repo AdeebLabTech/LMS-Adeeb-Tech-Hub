@@ -323,30 +323,28 @@ router.post('/issue', protect, requireScreenAccess('certificate_management'), as
             await user.save();
         }
 
-        // Calculate duration - fallback to months if dates are invalid
-        const startDate = new Date(course.startDate);
-        const endDate = new Date(course.endDate);
+        // Duration must always read as months ("3 Months") — never a date range
+        // like "Jan 2025 - Mar 2025" (the old fallback stored startDate/endDate).
         let duration = '';
-        
-        if (!isNaN(startDate) && !isNaN(endDate)) {
-            duration = `${startDate.toLocaleDateString('en-US', { month: 'short', year: 'numeric' })} - ${endDate.toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}`;
-        } else {
-            // Fallback: Try to calculate months from first fee
-            try {
-                const feeRecord = await Fee.findOne({ user: userId, course: courseId });
-                if (feeRecord && feeRecord.installments.length > 0) {
-                    const start = new Date(feeRecord.installments[0].dueDate);
-                    const end = new Date();
-                    let months = (end.getFullYear() - start.getFullYear()) * 12;
-                    months += end.getMonth() - start.getMonth();
-                    months = Math.max(1, months);
+        try {
+            const feeRecord = await Fee.findOne({ user: userId, course: courseId });
+            if (feeRecord && feeRecord.installments.length > 0) {
+                const start = new Date(feeRecord.installments[0].dueDate);
+                const end = new Date(passoutDate || Date.now());
+                let months = (end.getFullYear() - start.getFullYear()) * 12;
+                months += end.getMonth() - start.getMonth();
+                // A real span is only trusted when a full month actually passed.
+                if (months > 0) {
                     duration = `${months} Month${months > 1 ? 's' : ''}`;
-                } else {
-                    duration = '3 Months'; // Default fallback
                 }
-            } catch (err) {
-                duration = '3 Months';
             }
+        } catch (err) {
+            // Fee record is optional — fall through to the configured duration.
+        }
+        if (!duration) {
+            duration = course.durationMonths
+                ? `${course.durationMonths} Month${course.durationMonths > 1 ? 's' : ''}`
+                : '3 Months';
         }
 
         // Create certificate

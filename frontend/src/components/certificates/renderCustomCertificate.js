@@ -1,6 +1,6 @@
 import jsPDF from 'jspdf';
 import { uploadFile } from '../../services/api/_client';
-import { toMonthsDuration } from '../../utils/duration';
+import { toMonthsDuration, toCertificateDuration, monthsCountText } from '../../utils/duration';
 
 /**
  * Shared helpers + 3508x2480 (A4 Landscape @ 300dpi) Canvas renderers
@@ -200,7 +200,12 @@ export function extractSkillsFromDescription(description) {
 /** Auto-fill Student Certificate data from the selected LMS student + course. */
 export function buildStudentCertData({ student = {}, course = {}, certificate = {}, overrides = {} } = {}) {
     const courseTitle = overrides.course ?? course.title ?? course.name ?? certificate?.skills ?? '';
-    const duration = toMonthsDuration(overrides.duration ?? certificate?.duration ?? course.duration ?? '3 Months');
+    // Duration must always read as months ("3 Months") — a stored date
+    // ("Jan 2025 - Mar 2025") is converted to the real month count.
+    const duration = toCertificateDuration(overrides.duration ?? certificate?.duration ?? course.duration, {
+        start: overrides.start ?? student.createdAt ?? student.enrollmentDate ?? null,
+        end: overrides.passoutDate ?? certificate?.passoutDate ?? certificate?.issuedAt ?? null,
+    }) || monthsCountText(course.durationMonths) || '3 Months';
     const rawRoll = overrides.rollNo ?? certificate?.rollNo ?? student.rollNo ?? '';
     const passoutDate = overrides.passoutDate ?? certificate?.passoutDate ?? new Date();
     const prefix = isFemale(student.gender) ? 'MS.' : 'MR.';
@@ -239,7 +244,6 @@ export function buildStudentCertData({ student = {}, course = {}, certificate = 
         studentName: String(student.name || '').trim().toUpperCase(),
         skills: skillsLines,
         course: courseTitle,
-        duration,
         description:
             'On successfully completing the entire course of {course} in {duration} with excellent performance throughout, issued by The Computer Courses Bahawalpur software house.',
         dateLabel: 'DATE',
@@ -260,13 +264,20 @@ export function buildStudentCertData({ student = {}, course = {}, certificate = 
         logo1: STUDENT_ASSETS.logo1,
         logo2: STUDENT_ASSETS.logo2,
         ...overrides,
+        // Set after `...overrides` so a raw date override is still normalised.
+        duration,
     };
 }
 
 /** Auto-fill Internship Certificate data from the selected LMS intern + course. */
 export function buildInternCertData({ student = {}, course = {}, certificate = {}, overrides = {} } = {}) {
     const courseTitle = overrides.course ?? course.title ?? course.name ?? certificate?.skills ?? '';
-    const duration = toMonthsDuration(overrides.duration ?? certificate?.duration ?? course.duration ?? "3 months'");
+    // Duration must always read as months ("3 Months") — a stored date
+    // ("Jan 2025 - Mar 2025") is converted to the real month count.
+    const duration = toCertificateDuration(overrides.duration ?? certificate?.duration ?? course.duration, {
+        start: overrides.start ?? student.createdAt ?? student.enrollmentDate ?? null,
+        end: overrides.passoutDate ?? certificate?.passoutDate ?? certificate?.issuedAt ?? null,
+    }) || monthsCountText(course.durationMonths) || '3 Months';
     const rawRoll = overrides.rollNo ?? certificate?.rollNo ?? student.rollNo ?? '';
     const passoutDate = overrides.passoutDate ?? certificate?.passoutDate ?? new Date();
     const female = isFemale(student.gender);
@@ -284,7 +295,6 @@ export function buildInternCertData({ student = {}, course = {}, certificate = {
         namePrefix: prefix,
         studentName: String(student.name || '').trim(),
         course: courseTitle,
-        duration,
         description: `On successfully completing the Internship in {course} of {duration} duration, at Adeeb Technology Hub, Digital Tech Expert Software House Bahawalpur with excellent performance throughout, the intern is appreciated for ${pronoun} commitment and contribution to the projects.`,
         dateLabel: 'DATE',
         issueDate: formatCertIssueDate(passoutDate),
@@ -303,6 +313,8 @@ export function buildInternCertData({ student = {}, course = {}, certificate = {
         logo1: INTERN_ASSETS.logo1,
         logo2: INTERN_ASSETS.logo2,
         ...overrides,
+        // Set after `...overrides` so a raw date override is still normalised.
+        duration,
     };
 }
 

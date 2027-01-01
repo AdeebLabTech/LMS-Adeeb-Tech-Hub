@@ -22,7 +22,7 @@ import { generateCertificatePdfUrl } from '../../letters/generateCertificate';
 import { LETTER_LABELS } from '../../letters/index';
 import { loadLetterDefaults, DEFAULTS as LETTER_DEFAULTS } from '../../letters/letterDefaults';
 import { formatDate } from '../../utils/dateFormatter';
-import { toMonthsDuration } from '../../utils/duration';
+import { toMonthsDuration, toCertificateDuration, monthsCountText } from '../../utils/duration';
 import InternshipOfferLetterPanel from '../../components/letters/InternshipOfferLetterPanel';
 import AssignScreenButton from '../../components/admin/AssignScreenButton';
 import PageHeader from '../../components/shared/PageHeader';
@@ -47,6 +47,19 @@ const resolveCertType = (certificate, user) => {
     return certTypeForRole(user?.role || user?.type);
 };
 
+/**
+ * Certificate duration must always read as months ("3 Months") — a stored
+ * date ("Jan 2025 - Mar 2025" / "2025-03-20") is converted into the real
+ * month count. Returns '' when there is no date context to measure against.
+ */
+const certDurationMonths = (value, end) => toCertificateDuration(value, { end: end || null }) || '';
+
+/** Course duration for a certificate: stored value -> durationMonths -> 3 Months. */
+const courseDurationText = (course, end) =>
+    certDurationMonths(course?.duration, end)
+    || monthsCountText(course?.durationMonths)
+    || '3 Months';
+
 const CertificateManagement = () => {
     const { user } = useSelector((state) => state.auth);
     const [searchQuery, setSearchQuery] = useState('');
@@ -64,6 +77,26 @@ const CertificateManagement = () => {
         const day = String(date.getDate()).padStart(2, '0');
         return `${year}-${month}-${day}`;
     };
+    /**
+     * Months a certificate should show: an explicit month value wins,
+     * otherwise the real months the student took (start -> passout date).
+     * Never returns a date like "Jan 2025 - Mar 2025".
+     */
+    const resolveDurationFor = async (student, course, passoutDate, preferred) => {
+        try {
+            const resolved = await certificateAPI.resolveDuration({
+                userId: student?._id || student?.id || null,
+                courseId: course?._id || course?.id || null,
+                passoutDate,
+                preferred: preferred || course?.duration || '',
+            });
+            if (resolved) return resolved;
+        } catch (error) {
+            console.warn('⚠️ [CERT] Could not resolve completion duration:', error);
+        }
+        return courseDurationText(course, passoutDate);
+    };
+
     const [confirmModal, setConfirmModal] = useState({ open: false, student: null, course: null, request: null });
     const [editCertModal, setEditCertModal] = useState({ open: false, certificate: null, student: null, course: null });
     const [courses, setCourses] = useState([]);
@@ -188,7 +221,7 @@ const CertificateManagement = () => {
                     location: course.location || course.city || 'Unknown',
                     city: course.city || course.location || 'Unknown',
                     targetAudience: course.targetAudience || 'students',
-                    duration: toMonthsDuration(course.duration) || '3 Months',
+                    duration: courseDurationText(course),
                     students: students
                 };
             });
@@ -224,10 +257,11 @@ const CertificateManagement = () => {
         }
     };
 
-    const handleOpenApproveModal = (request) => {
+    const handleOpenApproveModal = async (request) => {
         const certType = certTypeForRole(request.user?.role);
         const passoutDate = getLocalDateString(new Date());
-        const duration = request.duration || request.course?.duration || '';
+        // Real months the student took — never a date like "Jan 2025 - Mar 2025".
+        const duration = await resolveDurationFor(request.user, request.course, passoutDate, request.duration);
         const skills = request.skills || request.course?.title || '';
         setConfirmModal({
             open: true,
@@ -293,7 +327,7 @@ const CertificateManagement = () => {
                 course,
                 certificate: {
                     rollNo: editData.rollNo,
-                    duration: editData.duration || course.duration || '',
+                    duration: editData.duration || '',
                     skills: editData.skills,
                     passoutDate: editData.passoutDate,
                 },
@@ -310,7 +344,7 @@ const CertificateManagement = () => {
                     course,
                     certificate: {
                         rollNo: editData.rollNo,
-                        duration: editData.duration || course.duration || '',
+                        duration: editData.duration || '',
                         skills: editData.skills,
                     },
                     defaults: letterDefaults,
@@ -336,7 +370,7 @@ const CertificateManagement = () => {
             const savedSkills = customKind === 'internship'
                 ? (certData.course || course.title || course.name || editData.skills)
                 : (certData.skills || certData.course || course.title || course.name || editData.skills);
-            const savedDuration = toMonthsDuration(certData.duration || editData.duration || course?.duration || '') || '';
+            const savedDuration = certDurationMonths(certData.duration || editData.duration || course?.duration, editData.passoutDate) || '';
 
             // 2. Store the generated file against the certificate record
             if (confirmModal.request) {
@@ -386,14 +420,18 @@ const CertificateManagement = () => {
         }
     };
 
-    const handleOpenEditCertModal = (student, course, targetDoc = null) => {
+    const handleOpenEditCertModal = async (student, course, targetDoc = null) => {
         const cert = targetDoc || student.certificate || student.offerLetter;
         if (!cert) return;
         const isOffer = isOfferLetterCert(cert);
         const resolvedType = resolveCertType(cert, student);
         const passoutDate = cert?.passoutDate ? getLocalDateString(new Date(cert.passoutDate)) : getLocalDateString(new Date());
         const skills = cert?.skills || course.title || course.name || '';
-        const duration = cert?.duration || course.duration || '';
+        // Course certificates always show months; teacher experience letters
+        // keep their "Jan 2024 - Dec 2024" range (joining / ending dates).
+        const duration = resolvedType === 'teacher'
+            ? (cert?.duration || course.duration || '')
+            : await resolveDurationFor(student, course, cert?.passoutDate || passoutDate, cert?.duration);
         const rollNo = cert?.rollNo || student.rollNo || '';
 
         setEditCertModal({ open: true, certificate: cert, student, course });
@@ -468,7 +506,7 @@ const CertificateManagement = () => {
                 updatePayload = {
                     ...editCertData,
                     rollNo: offerData.refNo || editCertData.rollNo,
-                    duration: toMonthsDuration(offerData.duration || editCertData.duration),
+                    duration: certDurationMonths(offerData.duration || editCertData.duration, editCertData.passoutDate) || '',
                     skills: offerData.position || editCertData.skills,
                     passoutDate: null,
                     certificateLink,
@@ -491,7 +529,7 @@ const CertificateManagement = () => {
                 });
                 updatePayload = {
                     ...editCertData,
-                    duration: toMonthsDuration(certData.duration || editCertData.duration),
+                    duration: certDurationMonths(certData.duration || editCertData.duration, editCertData.passoutDate) || '',
                     skills: customKind === 'internship'
                         ? (certData.course || editCertData.skills)
                         : (certData.skills || certData.course || editCertData.skills),
@@ -532,12 +570,13 @@ const CertificateManagement = () => {
         }
     };
 
-    const handleOpenIssueModal = (student, course, docType = null) => {
+    const handleOpenIssueModal = async (student, course, docType = null) => {
         const certType = certTypeForRole(student.role || student.type);
         const passoutDate = getLocalDateString(new Date());
         const rollNo = student.rollNo || '';
         const skills = course.title || course.name || '';
-        const duration = course.duration || '';
+        // Real months the student took — never a date like "Jan 2025 - Mar 2025".
+        const duration = await resolveDurationFor(student, course, passoutDate, '');
         const nextDocType = docType || (certType === 'internship' && !student.offerLetterIssued ? 'offer-letter' : 'certificate');
         setConfirmModal({ open: true, student, course });
         setIssueDocType(nextDocType);
@@ -1688,7 +1727,7 @@ const CertificateManagement = () => {
                                                 type="text"
                                                 value={editCertData.duration}
                                                 onChange={(e) => setEditCertData({ ...editCertData, duration: e.target.value })}
-                                                onBlur={(e) => setEditCertData({ ...editCertData, duration: toMonthsDuration(e.target.value) })}
+                                                onBlur={(e) => setEditCertData({ ...editCertData, duration: certDurationMonths(e.target.value, editCertData.passoutDate) })}
                                                 className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
                                             />
                                         </div>
