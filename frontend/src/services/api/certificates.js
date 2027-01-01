@@ -380,29 +380,49 @@ function parseValidDate(value) {
 }
 
 /**
+ * Months for a certificate = number of VERIFIED fee challans
+ * (one verified monthly challan = one month). Fee and enrollment both
+ * carry an installments list — the larger verified count wins.
+ */
+function verifiedChallanMonthsFrom(feeInstallments, enrollmentInstallments) {
+    const count = (list) => (Array.isArray(list)
+        ? list.filter((i) => i?.status === 'verified').length
+        : 0);
+    return Math.max(count(feeInstallments), count(enrollmentInstallments));
+}
+
+/**
  * Duration for a certificate — ALWAYS months ("3 Months"), never a date.
  *
- * The old fallback wrote the course startDate/endDate straight into the
- * duration column ("Jan 2025 - Mar 2025"), which then printed as a date on
- * the certificate and the verify pages.
- *
- * Value = the real span the student took: earliest known start (course
- * start -> first fee installment -> enrollment) up to the completion /
- * passout date; then the configured (internship) course duration; then 3 Months.
+ * Order:
+ *  1. THE rule: one month per VERIFIED fee challan ("3 verified challans"
+ *     -> "3 Months"), no matter what was stored before.
+ *  2. An explicit month value typed by the admin.
+ *  3. The real span (earliest known start -> passout / issue date).
+ *  4. The configured (internship) course duration.
+ *  5. "3 Months".
  */
-async function computeCompletionDuration({ userId, courseId, course = null, passoutDate = null, issuedAt = null }) {
+async function computeCompletionDuration({
+    userId,
+    courseId,
+    course = null,
+    passoutDate = null,
+    issuedAt = null,
+    preferred = '',
+    useVerifiedChallans = true,
+}) {
     const end = parseValidDate(passoutDate || issuedAt || new Date());
-    if (!end) return '3 Months';
 
     const starts = [];
     const pushStart = (value) => {
         const d = parseValidDate(value);
-        if (d && d.getTime() <= end.getTime()) starts.push(d);
+        if (d && (!end || d.getTime() <= end.getTime())) starts.push(d);
     };
 
     pushStart(course?.startDate);
 
     let enrollment = null;
+    let feeInstallments = null;
     if (userId && courseId) {
         try {
             const { data: feeRows } = await run(
@@ -413,7 +433,8 @@ async function computeCompletionDuration({ userId, courseId, course = null, pass
                     .eq('course', courseId)
                     .limit(1)
             );
-            const first = feeRows?.[0]?.installments?.[0];
+            feeInstallments = feeRows?.[0]?.installments || [];
+            const first = feeInstallments[0];
             pushStart(first?.dueDate || first?.date);
         } catch { /* fee record is optional */ }
 
@@ -421,7 +442,7 @@ async function computeCompletionDuration({ userId, courseId, course = null, pass
             const { data: rows } = await run(
                 supabase
                     .from('enrollments')
-                    .select('enrollmentDate, registrationDate, createdAt, internshipDurationMonths')
+                    .select('enrollmentDate, registrationDate, createdAt, internshipDurationMonths, installments')
                     .eq('user', userId)
                     .eq('course', courseId)
                     .limit(1)
@@ -433,7 +454,21 @@ async function computeCompletionDuration({ userId, courseId, course = null, pass
         } catch { /* enrollment is optional */ }
     }
 
-    if (starts.length > 0) {
+    // 1. One month per verified fee challan (offer letters show the planned
+    //    course duration instead, so they skip this rule).
+    if (useVerifiedChallans) {
+        const verified = verifiedChallanMonthsFrom(feeInstallments, enrollment?.installments);
+        if (verified > 0) return monthsCountText(verified);
+    }
+
+    // 2. Explicit months typed by the admin.
+    const explicit = str(preferred || '').trim();
+    if (explicit && !isDateLikeDuration(explicit)) {
+        return toCertificateDuration(explicit) || explicit;
+    }
+
+    // 3. Real span from the first known start up to the passout date.
+    if (end && starts.length > 0) {
         const start = new Date(Math.min(...starts.map((d) => d.getTime())));
         // Only trust the span when a full calendar month really passed:
         // enrollments auto-created from a certificate start at `issuedAt`
@@ -445,6 +480,7 @@ async function computeCompletionDuration({ userId, courseId, course = null, pass
         }
     }
 
+    // 4-5. Configured duration, then the default.
     return monthsCountText(enrollment?.internshipDurationMonths)
         || monthsCountText(course?.durationMonths)
         || '3 Months';
@@ -743,16 +779,16 @@ export const certificateAPI = {
         const ts = nowISO();
         const isOfferLetter = isOfferLetterTemplate(template);
 
-        // Same rule as `issue`: a certificate always stores months ("3 Months"),
-        // never a date like "Jan 2025 - Mar 2025".
+        // Months = verified fee challans (the certificate rule). Offer letters
+        // skip it and keep the planned course duration instead.
         const requestedDuration = str(duration || reqDoc.duration || '').trim();
-        const finalDuration = (!requestedDuration || isDateLikeDuration(requestedDuration))
-            ? await computeCompletionDuration({
-                userId: reqDoc.user,
-                courseId: reqDoc.course,
-                passoutDate: isOfferLetter ? null : (passoutDate || reqDoc.passoutDate || null),
-            })
-            : requestedDuration;
+        const finalDuration = await computeCompletionDuration({
+            userId: reqDoc.user,
+            courseId: reqDoc.course,
+            passoutDate: isOfferLetter ? null : (passoutDate || reqDoc.passoutDate || null),
+            preferred: requestedDuration,
+            useVerifiedChallans: !isOfferLetter,
+        });
 
         // Which documents already exist for this intern + course?
         const rows = await fetchCourseCertificates(reqDoc.user, reqDoc.course);
@@ -1009,16 +1045,15 @@ export const certificateAPI = {
      * Duration a certificate must store / print: always months
      * ("3 Months"), never a date like "Jan 2025 - Mar 2025".
      *
-     * An explicit month value typed by the admin is kept as-is; anything
-     * empty or date-like is replaced by the months the student actually
-     * took (start -> passout date).
+     * Months a certificate must store / print:
+     *  1. one month per VERIFIED fee challan (the certificate rule)
+     *  2. an explicit month value typed by the admin
+     *  3. the real span / configured course duration ("3 Months" default)
+     *
+     * Never a date like "Jan 2025 - Mar 2025".
      */
     resolveDuration: async (data = {}) => {
-        const { userId, courseId, passoutDate, preferred } = data;
-        const explicit = str(preferred || '').trim();
-        if (explicit && !isDateLikeDuration(explicit)) {
-            return toCertificateDuration(explicit) || explicit;
-        }
+        const { userId, courseId, passoutDate, preferred, useVerifiedChallans } = data;
 
         let course = null;
         if (courseId) {
@@ -1035,6 +1070,8 @@ export const certificateAPI = {
             courseId: courseId ? str(courseId) : null,
             course,
             passoutDate: passoutDate || null,
+            preferred: str(preferred || '').trim(),
+            useVerifiedChallans: useVerifiedChallans !== false,
         });
     },
 
@@ -1090,19 +1127,17 @@ export const certificateAPI = {
             );
         }
 
-        // Duration must always read as months ("3 Months") — never a date like
-        // "Jan 2025 - Mar 2025" (the old fallback stored the course
-        // startDate/endDate range here). Keep an explicit month value typed by
-        // the admin; otherwise compute the months the student actually took.
-        let duration = str(data.duration || '').trim();
-        if (!duration || isDateLikeDuration(duration)) {
-            duration = await computeCompletionDuration({
-                userId: uid,
-                courseId: cid,
-                course,
-                passoutDate,
-            });
-        }
+        // Months = verified fee challans — one verified monthly challan is one
+        // month ("3 verified challans" -> "3 Months"). An explicit month value
+        // typed by the admin is only used when there are no verified challans.
+        const duration = await computeCompletionDuration({
+            userId: uid,
+            courseId: cid,
+            course,
+            passoutDate,
+            preferred: str(data.duration || '').trim(),
+            useVerifiedChallans: !isOfferLetter,
+        });
 
         const ts = nowISO();
 
@@ -1295,17 +1330,17 @@ export const certificateAPI = {
             attachPicked(certificates, 'user', 'users', ['name', 'photo', 'role', 'rollNo']),
             // `description` is needed so the verify pages can show the LIVE
             // course skills list instead of the value saved at issue time.
-            attachPicked(certificates, 'course', 'courses', ['title', 'location', 'description']),
+            attachPicked(certificates, 'course', 'courses', ['title', 'location', 'description', 'durationMonths']),
             attachPicked(enrollments, 'course', 'courses', ['title', 'location']),
         ]);
 
-        // Pre-fetch fees only if a non-teacher certificate has no usable months yet
+        // Fees are needed for every non-teacher certificate: the duration is
+        // the number of VERIFIED fee challans (one verified challan = 1 Month).
         const needFeeUserIds = [...new Set(
             certificates
                 .filter((c) => {
                     const u = users.find((x) => str(x._id) === refId(c.user));
-                    if (!u || u.role === 'teacher') return false;
-                    return !certificateDurationText(c.duration, c.passoutDate || c.issuedAt);
+                    return Boolean(u) && u.role !== 'teacher' && Boolean(refId(c.course));
                 })
                 .map((c) => refId(c.user))
                 .filter(Boolean)
@@ -1321,6 +1356,15 @@ export const certificateAPI = {
             for (const f of feeRows || []) {
                 const key = `${refId(f.user)}:${refId(f.course)}`;
                 if (!feeByUserCourse.has(key)) feeByUserCourse.set(key, f);
+            }
+        }
+
+        // Enrollments (already fetched) also carry an installments list.
+        const enrollmentByUserCourse = new Map();
+        for (const e of enrollments) {
+            const key = `${refId(e.user)}:${refId(e.course)}`;
+            if (key !== 'null:null' && !enrollmentByUserCourse.has(key)) {
+                enrollmentByUserCourse.set(key, e);
             }
         }
 
@@ -1422,16 +1466,31 @@ export const certificateAPI = {
                 for (const cert of userCerts) {
                     if (!cert.user) continue;
 
-                    // Never print a date where the duration belongs:
-                    // "Jan 2025 - Mar 2025" / "2025-03-20" -> "3 Months".
+                    // Months = VERIFIED fee challans (one verified challan =
+                    // one month). Stored value / date span only as fallback —
+                    // never print a date ("Jan 2025 - Mar 2025" -> "3 Months").
                     const certEnd = cert.passoutDate || cert.issuedAt || null;
-                    let displayDuration = certificateDurationText(cert.duration, certEnd);
+                    const courseKey = `${uid}:${refId(cert.course)}`;
+                    let displayDuration = '';
+                    if (!isOfferLetterRow(cert)) {
+                        const verified = verifiedChallanMonthsFrom(
+                            feeByUserCourse.get(courseKey)?.installments,
+                            enrollmentByUserCourse.get(courseKey)?.installments
+                        );
+                        if (verified > 0) displayDuration = monthsCountText(verified);
+                    }
                     if (!displayDuration) {
-                        const feeRecord = feeByUserCourse.get(`${uid}:${refId(cert.course)}`);
+                        displayDuration = certificateDurationText(cert.duration, certEnd);
+                    }
+                    if (!displayDuration) {
+                        const feeRecord = feeByUserCourse.get(courseKey);
                         if (Array.isArray(feeRecord?.installments) && feeRecord.installments.length > 0) {
                             const computed = calcMonthsBetween(feeRecord.installments[0].dueDate, cert.issuedAt);
                             if (computed) displayDuration = computed;
                         }
+                    }
+                    if (!displayDuration) {
+                        displayDuration = monthsCountText(cert.course?.durationMonths) || '3 Months';
                     }
 
                     result.push({

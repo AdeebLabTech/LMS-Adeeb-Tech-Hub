@@ -78,17 +78,20 @@ const CertificateManagement = () => {
         return `${year}-${month}-${day}`;
     };
     /**
-     * Months a certificate should show: an explicit month value wins,
-     * otherwise the real months the student took (start -> passout date).
+     * Months a certificate should show:
+     *  1. one month per VERIFIED fee challan (the certificate rule)
+     *  2. an explicit month value
+     *  3. the real months the student took (start -> passout date)
      * Never returns a date like "Jan 2025 - Mar 2025".
      */
-    const resolveDurationFor = async (student, course, passoutDate, preferred) => {
+    const resolveDurationFor = async (student, course, passoutDate, preferred, options = {}) => {
         try {
             const resolved = await certificateAPI.resolveDuration({
                 userId: student?._id || student?.id || null,
                 courseId: course?._id || course?.id || null,
                 passoutDate,
                 preferred: preferred || course?.duration || '',
+                useVerifiedChallans: options.useVerifiedChallans !== false,
             });
             if (resolved) return resolved;
         } catch (error) {
@@ -431,7 +434,9 @@ const CertificateManagement = () => {
         // keep their "Jan 2024 - Dec 2024" range (joining / ending dates).
         const duration = resolvedType === 'teacher'
             ? (cert?.duration || course.duration || '')
-            : await resolveDurationFor(student, course, cert?.passoutDate || passoutDate, cert?.duration);
+            : await resolveDurationFor(student, course, cert?.passoutDate || passoutDate, cert?.duration, {
+                useVerifiedChallans: !isOffer,
+            });
         const rollNo = cert?.rollNo || student.rollNo || '';
 
         setEditCertModal({ open: true, certificate: cert, student, course });
@@ -575,9 +580,12 @@ const CertificateManagement = () => {
         const passoutDate = getLocalDateString(new Date());
         const rollNo = student.rollNo || '';
         const skills = course.title || course.name || '';
-        // Real months the student took — never a date like "Jan 2025 - Mar 2025".
-        const duration = await resolveDurationFor(student, course, passoutDate, '');
         const nextDocType = docType || (certType === 'internship' && !student.offerLetterIssued ? 'offer-letter' : 'certificate');
+        // Months = verified fee challans. Offer letters show the planned
+        // course duration instead (they are issued at the start).
+        const duration = await resolveDurationFor(student, course, passoutDate, '', {
+            useVerifiedChallans: nextDocType !== 'offer-letter',
+        });
         setConfirmModal({ open: true, student, course });
         setIssueDocType(nextDocType);
         setIssueOfferLetter(buildCertificateLetterData({

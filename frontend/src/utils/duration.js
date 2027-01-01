@@ -120,6 +120,9 @@ function parseDateRange(value) {
 export function isDateLikeDuration(value) {
     const s = String(value ?? '').trim();
     if (!s) return false;
+    // Broken legacy values ("Invalid Date - Invalid Date") are garbage too —
+    // they must be recomputed, never kept as a duration.
+    if (/invalid\s*date/i.test(s)) return true;
     return Boolean(parseCertificateDate(s)) || Boolean(parseDateRange(s));
 }
 
@@ -172,6 +175,8 @@ export function monthsTextBetween(startInput, endInput) {
 export function toCertificateDuration(value, { start, end } = {}) {
     const s = String(value ?? '').trim();
     if (!s) return '';
+    // Broken legacy value — nothing to normalise, callers fall back.
+    if (/invalid\s*date/i.test(s)) return '';
 
     const single = parseCertificateDate(s);
     if (single) {

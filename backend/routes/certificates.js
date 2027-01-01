@@ -155,13 +155,26 @@ router.put('/requests/:id/approve', protect, requireScreenAccess('certificate_ma
             await user.save();
         }
 
+        // Months = verified fee challans (one verified monthly challan = one
+        // month). An explicit value is only used when nothing is verified yet.
+        let finalDuration = duration || request.duration;
+        try {
+            const feeRecord = await Fee.findOne({ user: request.user, course: request.course });
+            const verifiedMonths = feeRecord
+                ? feeRecord.installments.filter((i) => i && i.status === 'verified').length
+                : 0;
+            if (verifiedMonths > 0) {
+                finalDuration = `${verifiedMonths} Month${verifiedMonths > 1 ? 's' : ''}`;
+            }
+        } catch (err) { /* fee record is optional */ }
+
         // Create certificate
         const certificate = await Certificate.create({
             user: request.user,
             course: request.course,
             rollNo: rollNo || user.rollNo,
             skills: skills || request.skills,
-            duration: duration || request.duration,
+            duration: finalDuration,
             passoutDate: passoutDate || request.passoutDate,
             certificateLink,
             type,
@@ -323,19 +336,25 @@ router.post('/issue', protect, requireScreenAccess('certificate_management'), as
             await user.save();
         }
 
-        // Duration must always read as months ("3 Months") — never a date range
-        // like "Jan 2025 - Mar 2025" (the old fallback stored startDate/endDate).
+        // Duration = number of VERIFIED fee challans ("3 verified challans"
+        // -> "3 Months"). Fallbacks: first challan date -> passout date,
+        // then the configured course duration. Never a date range.
         let duration = '';
         try {
             const feeRecord = await Fee.findOne({ user: userId, course: courseId });
             if (feeRecord && feeRecord.installments.length > 0) {
-                const start = new Date(feeRecord.installments[0].dueDate);
-                const end = new Date(passoutDate || Date.now());
-                let months = (end.getFullYear() - start.getFullYear()) * 12;
-                months += end.getMonth() - start.getMonth();
-                // A real span is only trusted when a full month actually passed.
-                if (months > 0) {
-                    duration = `${months} Month${months > 1 ? 's' : ''}`;
+                const verifiedMonths = feeRecord.installments.filter((i) => i && i.status === 'verified').length;
+                if (verifiedMonths > 0) {
+                    duration = `${verifiedMonths} Month${verifiedMonths > 1 ? 's' : ''}`;
+                } else {
+                    const start = new Date(feeRecord.installments[0].dueDate);
+                    const end = new Date(passoutDate || Date.now());
+                    let months = (end.getFullYear() - start.getFullYear()) * 12;
+                    months += end.getMonth() - start.getMonth();
+                    // A real span is only trusted when a full month actually passed.
+                    if (months > 0) {
+                        duration = `${months} Month${months > 1 ? 's' : ''}`;
+                    }
                 }
             }
         } catch (err) {
