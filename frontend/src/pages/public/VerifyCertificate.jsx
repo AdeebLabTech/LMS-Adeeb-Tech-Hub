@@ -295,7 +295,7 @@ const VerifyCertificate = () => {
                                                                         <div className="md:col-span-2 space-y-4">
                                                                             <p className="text-xs font-black text-slate-400 uppercase tracking-widest">Mastery &amp; Specialization</p>
                                                                             <div className="flex flex-wrap gap-2.5">
-                                                                                {(courseData.skills || '').split(',').filter(s => s.trim()).map((skill, i) => (
+                                                                                {(courseData.skills || '').split(/[\n,]+/).filter(s => s.trim()).map((skill, i) => (
                                                                                     <span key={i} className="px-4 py-2 bg-primary/5/50 text-primary rounded-xl text-sm font-bold border border-primary/10 flex items-center gap-2 hover:bg-primary/10 transition-colors">
                                                                                         <CheckCircle className="w-3.5 h-3.5 text-primary" />
                                                                                         {skill.trim()}

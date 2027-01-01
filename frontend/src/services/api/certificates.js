@@ -23,6 +23,7 @@
  */
 
 import { supabase } from '../../utils/supabase';
+import { extractSkillsFromDescription } from '../../components/certificates/renderCustomCertificate';
 import {
     toCertificateDuration,
     isDateLikeDuration,
@@ -1292,7 +1293,9 @@ export const certificateAPI = {
 
         await Promise.all([
             attachPicked(certificates, 'user', 'users', ['name', 'photo', 'role', 'rollNo']),
-            attachPicked(certificates, 'course', 'courses', ['title', 'location']),
+            // `description` is needed so the verify pages can show the LIVE
+            // course skills list instead of the value saved at issue time.
+            attachPicked(certificates, 'course', 'courses', ['title', 'location', 'description']),
             attachPicked(enrollments, 'course', 'courses', ['title', 'location']),
         ]);
 
@@ -1438,7 +1441,13 @@ export const certificateAPI = {
                         position,
                         course: cert.course?.title || (cert.selectedCourses?.length > 0 ? cert.selectedCourses.join(', ') : (cert.skills || 'Teaching Certificate')),
                         selectedCourses: cert.selectedCourses || [],
-                        skills: cert.skills,
+                        // LIVE skills from the course description — the admin can
+                        // update them any time and the verify page follows.
+                        // Offer letters keep their saved value (it holds the
+                        // position / course title, not a skills list).
+                        skills: (!isOfferLetterRow(cert) && cert.course?.description
+                            ? extractSkillsFromDescription(cert.course.description)
+                            : '') || cert.skills,
                         duration: displayDuration,
                         passoutDate: cert.passoutDate,
                         certificateLink: cert.certificateLink,

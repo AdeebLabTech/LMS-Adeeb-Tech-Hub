@@ -210,9 +210,12 @@ export function buildStudentCertData({ student = {}, course = {}, certificate = 
     const passoutDate = overrides.passoutDate ?? certificate?.passoutDate ?? new Date();
     const prefix = isFemale(student.gender) ? 'MS.' : 'MR.';
 
-    // Priority:
-    // 1. Real saved multi-item skills list (newline/comma separated) on the certificate
-    // 2. Skills extracted from the course description's "Skills" heading (HTML or plain text)
+    // Priority — the COURSE is the source of truth: when the admin updates the
+    // skills list in the course description, every certificate must show it.
+    // The value saved on the certificate row is only a fallback (used when the
+    // course has no description / no Skills section):
+    // 1. Skills extracted LIVE from the course description's "Skills" heading
+    // 2. Real saved multi-item skills list (newline/comma separated) on the certificate
     // 3. Built-in course preset list (e.g., Basic Computer (IT))
     // 4. Existing single-value certificate.skills fallback
     const rawSkills = String(certificate?.skills || '').trim();
@@ -221,10 +224,10 @@ export function buildStudentCertData({ student = {}, course = {}, certificate = 
     const presetSkills = getPresetSkillsForCourse(courseTitle);
 
     let skillsLines = '';
-    if (hasSavedSkillsList) {
-        skillsLines = rawSkills.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean).join('\n');
-    } else if (descriptionSkills) {
+    if (descriptionSkills) {
         skillsLines = descriptionSkills;
+    } else if (hasSavedSkillsList) {
+        skillsLines = rawSkills.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean).join('\n');
     } else if (presetSkills) {
         skillsLines = presetSkills;
     } else if (rawSkills) {
