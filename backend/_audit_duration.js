@@ -17,6 +17,8 @@ const { supabase, toId } = require('./utils/supabaseClient');
         .order('issuedAt', { ascending: false });
 
     console.log('\n=== CERTIFICATES ===');
+    let checked = 0;
+    let matched = 0;
     for (const c of certs || []) {
         const cid = toId(c.course);
         const uid = toId(c.user);
@@ -26,9 +28,13 @@ const { supabase, toId } = require('./utils/supabaseClient');
         const { data: course } = await supabase.from('courses').select('title').eq('_id', cid).limit(1);
         const { data: feeRows } = await supabase.from('fees').select('installments, status').eq('user', uid).eq('course', cid).limit(1);
         const ins = feeRows?.[0]?.installments || [];
-        const verified = ins.filter((i) => String(i.status || '').toLowerCase() === 'verified');
-        console.log(`${u?.[0]?.name} (${u?.[0]?.rollNo}) | ${course?.[0]?.title}`);
-        console.log(`   stored duration: ${JSON.stringify(c.duration)} | installments=${ins.length} verified=${verified.length} | passout=${c.passoutDate || c.issuedAt}`);
-        if (ins.length) console.log(`   statuses: ${ins.map((i) => `${i.status}@${i.dueDate || i.date || '?'}`).join(', ')}`);
+        const verified = ins.filter((i) => String(i.status || '').toLowerCase() === 'verified').length;
+        const want = `${verified} Month${verified > 1 ? 's' : ''}`;
+        const got = String(c.duration || '');
+        const ok = verified > 0 ? got === want : true;
+        if (!ok) console.log(`MISMATCH ${u?.[0]?.name} (${u?.[0]?.rollNo}) | ${course?.[0]?.title} | stored=${JSON.stringify(got)} want=${want}`);
+        checked += 1;
+        if (ok) matched += 1;
     }
+    console.log(`\nChecked ${checked} course certificates, matching rule: ${matched}`);
 })();

@@ -455,7 +455,7 @@ router.get('/verify/:rollNo', async (req, res) => {
 
         const certificates = await Certificate.find({ user: { $in: userIds } })
             .populate('user', 'name photo role rollNo')
-            .populate('course', 'title location');
+            .populate('course', 'title location durationMonths');
 
         const enrollments = await Enrollment.find({ user: { $in: userIds } })
             .populate('course', 'title location');
@@ -565,23 +565,54 @@ router.get('/verify/:rollNo', async (req, res) => {
                 for (const cert of userCerts) {
                     if (!cert.user) continue;
 
-                    let displayDuration = cert.duration;
-                    if ((!cert.duration || cert.duration.includes('Invalid')) && user.role !== 'teacher') {
+                    // Months = VERIFIED fee challans (one verified monthly
+                    // challan = one month). Offer letters keep their own
+                    // stored value — they have nothing to do with the
+                    // student certificate rule.
+                    const isOffer = cert.template === 'internship-offer-letter'
+                        || (typeof cert.certificateLink === 'string' && /\/offer[-_]?letter/i.test(cert.certificateLink));
+                    let displayDuration = '';
+                    if (user.role !== 'teacher' && cert.course && !isOffer) {
                         try {
-                            const feeRecord = await Fee.findOne({ user: user._id, course: cert.course?._id });
+                            const feeRecord = await Fee.findOne({ user: user._id, course: cert.course._id });
+                            const verifiedMonths = feeRecord
+                                ? feeRecord.installments.filter((i) => i && i.status === 'verified').length
+                                : 0;
+                            if (verifiedMonths > 0) {
+                                displayDuration = `${verifiedMonths} Month${verifiedMonths > 1 ? 's' : ''}`;
+                            }
+                        } catch (err) {
+                            console.error('Error calculating duration:', err);
+                        }
+                    }
+                    // Fallbacks: stored months -> first challan date span ->
+                    // configured course duration -> default.
+                    if (!displayDuration) {
+                        const stored = String(cert.duration || '').trim();
+                        if (/^\d+\s*months?$/i.test(stored)) displayDuration = stored;
+                    }
+                    if (!displayDuration && user.role !== 'teacher' && cert.course && !isOffer) {
+                        try {
+                            const feeRecord = await Fee.findOne({ user: user._id, course: cert.course._id });
                             if (feeRecord && feeRecord.installments.length > 0) {
                                 const start = new Date(feeRecord.installments[0].dueDate);
                                 const end = new Date(cert.issuedAt);
                                 if (!isNaN(start) && !isNaN(end)) {
                                     let months = (end.getFullYear() - start.getFullYear()) * 12;
                                     months += end.getMonth() - start.getMonth();
-                                    months = Math.max(1, months);
-                                    displayDuration = `${months} Month${months > 1 ? 's' : ''}`;
+                                    if (months > 0) {
+                                        displayDuration = `${months} Month${months > 1 ? 's' : ''}`;
+                                    }
                                 }
                             }
                         } catch (err) {
                             console.error('Error calculating duration:', err);
                         }
+                    }
+                    if (!displayDuration) {
+                        displayDuration = cert.course?.durationMonths
+                            ? `${cert.course.durationMonths} Month${cert.course.durationMonths > 1 ? 's' : ''}`
+                            : '3 Months';
                     }
 
                     result.push({
