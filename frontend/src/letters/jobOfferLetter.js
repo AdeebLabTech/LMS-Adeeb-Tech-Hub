@@ -10,7 +10,7 @@ export function renderJobOfferLetter(d, mount) {
     L.appendChild(C);
     C.appendChild(metaRow(d));
 
-    C.appendChild(el('div', 'title', 'JOB OFFER LETTER'));
+    C.appendChild(el('div', 'title', d.letterTitle || 'JOB OFFER LETTER'));
 
     const to = el('p', 'to');
     to.appendChild(el('b', '', 'To:'));
@@ -72,6 +72,9 @@ export function renderJobOfferLetter(d, mount) {
     C.appendChild(sinc);
 
     const grid = el('div', 'accept-grid');
+    // Keep the CEO signature at the bottom of the row so it never sits in
+    // front of the "I, ... acknowledge" line.
+    grid.style.alignItems = 'flex-end';
 
     const left = el('div', 'accept-left');
     const acc = el('p');
@@ -97,6 +100,8 @@ export function renderJobOfferLetter(d, mount) {
     C.appendChild(grid);
 
     const qrRow = el('div', 'qr-row');
+    // Pull the QR + "Reference No. Verification." ~2 lines up from the footer.
+    qrRow.style.bottom = '15cqw';
     qrRow.appendChild(el('div', 'ref', 'Reference No. Verification.'));
     const qr = el('img');
     qr.src = '/letters/assets/qr-code.png';

@@ -239,6 +239,13 @@ function isOfferLetterLink(link) {
  * completion PDF — e.g. if an offer letter was previously regenerated while
  * misclassified as `teacher`).
  */
+function isJobOfferLetterRow(row) {
+    return Boolean(row) && (
+        row.template === 'job-offer-letter' ||
+        (typeof row.certificateLink === 'string' && /\/job-offer-letter-/i.test(row.certificateLink))
+    );
+}
+
 function isOfferLetterRow(row) {
     if (!row) return false;
     if (isOfferLetterTemplate(row.template)) return true;
@@ -527,12 +534,16 @@ async function writeTolerant(runFn, payload, optionalKeys, message) {
         if (!error) return data;
 
         const text = `${error.message || ''} ${error.details || ''} ${error.hint || ''}`.toLowerCase();
-        const missing = optionalKeys.filter((key) => key in current && text.includes(key));
+        const missing = optionalKeys.filter((key) => key in current && text.includes(key.toLowerCase()));
         const schemaIssue = error.code === '42703' || error.code === 'PGRST204' || /column|schema cache/.test(text);
 
         if (attempt < optionalKeys.length && schemaIssue && missing.length) {
             current = { ...current };
-            missing.forEach((key) => delete current[key]);
+            missing.forEach((key) => {
+                delete current[key];
+                droppedColumns.add(key);
+            });
+            console.warn('[certificates] column(s) missing from the DB — value(s) NOT saved:', missing.join(', '));
             continue;
         }
 
@@ -553,10 +564,69 @@ async function writeTolerant(runFn, payload, optionalKeys, message) {
 }
 
 // ---------------------------------------------------------------------------
+// Optional teacher-letter columns (`certificates`) — probed once so the admin
+// UI can warn that edits to those fields will not survive a reload.
+// ---------------------------------------------------------------------------
+
+const LETTER_OPTIONAL_COLUMNS = [
+    'type', 'template', 'letterTitle', 'responsibilities', 'startDate', 'endDate',
+    'company', 'letterDate', 'acceptBy', 'workArrangement',
+];
+
+// Columns writeTolerant had to drop from a real write.
+const droppedColumns = new Set();
+
+// Columns confirmed to exist (probed once, kept for the session). Missing ones
+// are re-checked on every call so the warning clears right after the SQL runs.
+const existingLetterColumns = new Set();
+
+async function letterColumnExists(col) {
+    if (existingLetterColumns.has(col)) return true;
+    try {
+        const { error } = await supabase.from('certificates').select(col).limit(1);
+        if (!error) {
+            existingLetterColumns.add(col);
+            return true;
+        }
+        const text = `${error.message || ''} ${error.details || ''} ${error.hint || ''}`.toLowerCase();
+        const k = col.toLowerCase();
+        const notFound =
+            error.code === '42703' ||
+            error.code === 'PGRST204' ||
+            text.includes(`'${k}'`) ||
+            text.includes(`certificates.${k}`);
+        // Unknown failure (auth, network, RLS) — never claim a column is missing.
+        return !notFound;
+    } catch {
+        return true;
+    }
+}
+
+let letterColumnsProbe = null;
+async function probeLetterColumns() {
+    if (!letterColumnsProbe) {
+        letterColumnsProbe = Promise.all(LETTER_OPTIONAL_COLUMNS.map(letterColumnExists))
+            .then((results) => LETTER_OPTIONAL_COLUMNS.filter((_, i) => !results[i]))
+            .catch(() => []);
+    }
+    const probed = await letterColumnsProbe;
+    const recheck = [...new Set([...probed, ...droppedColumns])];
+    const stillMissing = await Promise.all(
+        recheck.map(async (col) => ((await letterColumnExists(col)) ? null : col))
+    );
+    return stillMissing.filter(Boolean);
+}
+
+// ---------------------------------------------------------------------------
 // certificateAPI
 // ---------------------------------------------------------------------------
 
 export const certificateAPI = {
+
+    /**
+     * Letter columns missing from the `certificates` table (empty = all good).
+     */
+    checkLetterColumns: () => probeLetterColumns(),
     /**
      * GET /api/certificates/my
      * Get logged-in user's certificates (hidden until passoutDate arrives).
@@ -779,14 +849,14 @@ export const certificateAPI = {
         const ts = nowISO();
         const isOfferLetter = isOfferLetterTemplate(template);
 
-        // Months = verified fee challans (the certificate rule). Offer letters
-        // skip it and keep the planned course duration instead.
-        const requestedDuration = str(duration || reqDoc.duration || '').trim();
-        const finalDuration = await computeCompletionDuration({
+        // Save admin-entered duration verbatim when provided; only auto-compute
+        // from verified fee challans when no duration was passed.
+        const requestedDuration = str(duration || '').trim();
+        const finalDuration = requestedDuration || await computeCompletionDuration({
             userId: reqDoc.user,
             courseId: reqDoc.course,
             passoutDate: isOfferLetter ? null : (passoutDate || reqDoc.passoutDate || null),
-            preferred: requestedDuration,
+            preferred: str(reqDoc.duration || '').trim(),
             useVerifiedChallans: !isOfferLetter,
         });
 
@@ -833,7 +903,9 @@ export const certificateAPI = {
             certificateLink: certificateLink ?? null,
             type: type ?? null,
             template: template ?? null,
-            selectedCourses: [],
+            selectedCourses: !isOfferLetter && data.customData && typeof data.customData === 'object'
+                ? { __certMeta: true, ...data.customData }
+                : [],
             issuedAt: ts,
             issuedBy: str(user._id),
             createdAt: ts,
@@ -975,6 +1047,9 @@ export const certificateAPI = {
                 type: c.type ?? null,
                 template: c.template ?? null,
                 isOfferLetter: offer,
+                customData: c.selectedCourses && typeof c.selectedCourses === 'object' && !Array.isArray(c.selectedCourses) && c.selectedCourses.__certMeta
+                    ? (() => { const { __certMeta, ...rest } = c.selectedCourses; return rest; })()
+                    : null,
                 issuedAt: c.issuedAt,
             };
             if (offer) {
@@ -1127,15 +1202,15 @@ export const certificateAPI = {
             );
         }
 
-        // Months = verified fee challans — one verified monthly challan is one
-        // month ("3 verified challans" -> "3 Months"). An explicit month value
-        // typed by the admin is only used when there are no verified challans.
-        const duration = await computeCompletionDuration({
+        // Save admin-entered duration verbatim when provided; only auto-compute
+        // from verified fee challans / course duration when empty.
+        const explicitDuration = str(data.duration || '').trim();
+        const duration = explicitDuration || await computeCompletionDuration({
             userId: uid,
             courseId: cid,
             course,
             passoutDate,
-            preferred: str(data.duration || '').trim(),
+            preferred: '',
             useVerifiedChallans: !isOfferLetter,
         });
 
@@ -1176,7 +1251,9 @@ export const certificateAPI = {
             certificateLink: certificateLink ?? null,
             type: type ?? null,
             template: template ?? null,
-            selectedCourses: [],
+            selectedCourses: !isOfferLetter && data.customData && typeof data.customData === 'object'
+                ? { __certMeta: true, ...data.customData }
+                : [],
             issuedAt: ts,
             issuedBy: str(user._id),
             createdAt: ts,
@@ -1210,34 +1287,58 @@ export const certificateAPI = {
         const user = requireUser();
         await requireScreenAccess(user, 'certificate_management');
 
-        const { passoutDate, skills, certificateLink, rollNo, duration, type, template } = data;
+        const {
+            passoutDate,
+            skills,
+            certificateLink,
+            rollNo,
+            duration,
+            type,
+            template,
+            customData,
+            letterTitle,
+            responsibilities,
+            startDate,
+            endDate,
+            company,
+            letterDate,
+            acceptBy,
+            workArrangement,
+            selectedCourses,
+        } = data;
         const { data: existing } = await runOne(
             supabase.from('certificates').select('*').eq('_id', str(id)).limit(1),
             'Certificate not found'
         );
 
         const patch = { updatedAt: nowISO() };
-        if (passoutDate) patch.passoutDate = passoutDate;
-        if (skills) patch.skills = skills;
-        if (rollNo) patch.rollNo = rollNo;
-        if (duration) {
-            // Course certificates always store months ("3 Months"). Teacher
-            // experience letters keep their "Jan 2024 - Dec 2024" range — it is
-            // read as the joining / ending date on that letter.
-            patch.duration = existing.course && isDateLikeDuration(duration)
-                ? (toCertificateDuration(duration, {
-                    end: passoutDate || existing.passoutDate || existing.issuedAt,
-                }) || duration)
-                : duration;
-        }
+        if (passoutDate !== undefined) patch.passoutDate = passoutDate;
+        if (skills !== undefined) patch.skills = skills;
+        if (rollNo !== undefined && str(rollNo).trim()) patch.rollNo = str(rollNo).trim();
+        if (duration !== undefined) patch.duration = duration;
         if (certificateLink !== undefined) patch.certificateLink = certificateLink;
         if (type !== undefined) patch.type = type;
         if (template !== undefined) patch.template = template;
+        if (letterTitle !== undefined) patch.letterTitle = letterTitle;
+        if (responsibilities !== undefined) patch.responsibilities = responsibilities;
+        if (startDate !== undefined) patch.startDate = startDate;
+        if (endDate !== undefined) patch.endDate = endDate;
+        if (company !== undefined) patch.company = company;
+        if (letterDate !== undefined) patch.letterDate = letterDate;
+        if (acceptBy !== undefined) patch.acceptBy = acceptBy;
+        if (workArrangement !== undefined) patch.workArrangement = workArrangement;
+        // Teacher letters store their course list directly; course certificates
+        // reuse the same jsonb column as custom-certificate metadata.
+        if (!existing.course && Array.isArray(selectedCourses)) patch.selectedCourses = selectedCourses;
+        if (existing.course && customData && typeof customData === 'object') {
+            patch.selectedCourses = { __certMeta: true, ...customData };
+        }
 
         const [certificate] = (await writeTolerant(
             (patch) => supabase.from('certificates').update(patch).eq('_id', existing._id).select(),
             patch,
-            ['type', 'template'],
+            ['type', 'template', 'letterTitle', 'responsibilities', 'startDate', 'endDate',
+                'company', 'letterDate', 'acceptBy', 'workArrangement'],
             'Failed to update certificate'
         )) || [];
 
@@ -1471,16 +1572,16 @@ export const certificateAPI = {
                     // never print a date ("Jan 2025 - Mar 2025" -> "3 Months").
                     const certEnd = cert.passoutDate || cert.issuedAt || null;
                     const courseKey = `${uid}:${refId(cert.course)}`;
-                    let displayDuration = '';
-                    if (!isOfferLetterRow(cert)) {
+                    const customMeta = cert.selectedCourses && typeof cert.selectedCourses === 'object' && !Array.isArray(cert.selectedCourses) && cert.selectedCourses.__certMeta
+                        ? cert.selectedCourses
+                        : null;
+                    let displayDuration = str(customMeta?.duration || cert.duration || '').trim();
+                    if (!displayDuration && !isOfferLetterRow(cert)) {
                         const verified = verifiedChallanMonthsFrom(
                             feeByUserCourse.get(courseKey)?.installments,
                             enrollmentByUserCourse.get(courseKey)?.installments
                         );
                         if (verified > 0) displayDuration = monthsCountText(verified);
-                    }
-                    if (!displayDuration) {
-                        displayDuration = certificateDurationText(cert.duration, certEnd);
                     }
                     if (!displayDuration) {
                         const feeRecord = feeByUserCourse.get(courseKey);
@@ -1493,20 +1594,19 @@ export const certificateAPI = {
                         displayDuration = monthsCountText(cert.course?.durationMonths) || '3 Months';
                     }
 
+                    const safeSelectedCourses = Array.isArray(cert.selectedCourses) ? cert.selectedCourses : [];
                     result.push({
-                        rollNo: u.rollNo,
-                        name: u.name,
+                        rollNo: customMeta?.serialNumber || cert.rollNo || u.rollNo,
+                        name: customMeta?.studentName || u.name,
                         photo: u.photo,
                         position,
-                        course: cert.course?.title || (cert.selectedCourses?.length > 0 ? cert.selectedCourses.join(', ') : (cert.skills || 'Teaching Certificate')),
-                        selectedCourses: cert.selectedCourses || [],
-                        // LIVE skills from the course description — the admin can
-                        // update them any time and the verify page follows.
-                        // Offer letters keep their saved value (it holds the
-                        // position / course title, not a skills list).
-                        skills: (!isOfferLetterRow(cert) && cert.course?.description
-                            ? extractSkillsFromDescription(cert.course.description)
-                            : '') || cert.skills,
+                        course: customMeta?.course || cert.course?.title || (safeSelectedCourses.length > 0 ? safeSelectedCourses.join(', ') : (cert.skills || 'Teaching Certificate')),
+                        selectedCourses: safeSelectedCourses,
+                        skills: (customMeta && Object.prototype.hasOwnProperty.call(customMeta, 'skills')
+                            ? customMeta.skills
+                            : (cert.skills || (!isOfferLetterRow(cert) && cert.course?.description
+                                ? extractSkillsFromDescription(cert.course.description)
+                                : ''))),
                         duration: displayDuration,
                         passoutDate: cert.passoutDate,
                         certificateLink: cert.certificateLink,
@@ -1764,7 +1864,7 @@ export const certificateAPI = {
 
     /**
      * GET /api/certificates/teachers
-     * Get all teachers with their certificate status and assigned courses.
+     * Get all teachers with their Job Offer Letter, Experience Letter and assigned courses.
      */
     getTeachers: async () => {
         const user = requireUser();
@@ -1785,7 +1885,7 @@ export const certificateAPI = {
                 ? run(
                     supabase
                         .from('certificates')
-                        .select('_id, user, rollNo, skills, duration, passoutDate, certificateLink, selectedCourses, issuedAt')
+                        .select('*')
                         .in('user', teacherIds)
                         .is('course', null)
                 )
@@ -1794,17 +1894,37 @@ export const certificateAPI = {
         ]);
 
         const certMap = {};
+        const offerMap = {};
         for (const c of certsRes.data || []) {
-            certMap[refId(c.user)] = {
+            const uid = refId(c.user);
+            const isJobOffer = isJobOfferLetterRow(c);
+            const mapped = {
                 _id: c._id,
+                user: c.user,
                 rollNo: c.rollNo,
                 skills: c.skills,
                 duration: c.duration,
                 passoutDate: c.passoutDate,
                 certificateLink: c.certificateLink,
-                selectedCourses: c.selectedCourses || [],
+                selectedCourses: Array.isArray(c.selectedCourses) ? c.selectedCourses : [],
+                template: c.template ?? null,
+                type: c.type ?? 'teacher',
+                letterTitle: c.letterTitle ?? null,
+                responsibilities: c.responsibilities ?? null,
+                startDate: c.startDate ?? null,
+                endDate: c.endDate ?? null,
+                company: c.company ?? null,
+                letterDate: c.letterDate ?? null,
+                acceptBy: c.acceptBy ?? null,
+                workArrangement: c.workArrangement ?? null,
+                isJobOfferLetter: isJobOffer,
                 issuedAt: c.issuedAt,
             };
+            if (isJobOffer) {
+                offerMap[uid] = mapped;
+            } else {
+                certMap[uid] = mapped;
+            }
         }
 
         const teacherCoursesMap = {};
@@ -1831,6 +1951,8 @@ export const certificateAPI = {
                 specialization: t.specialization,
                 qualification: t.qualification,
                 isVerified: t.isVerified,
+                offerLetterIssued: !!offerMap[tid],
+                offerLetter: offerMap[tid] || null,
                 certificateIssued: !!certMap[tid],
                 certificate: certMap[tid] || null,
                 assignedCourses: teacherCoursesMap[tid] || [],
@@ -1857,8 +1979,18 @@ export const certificateAPI = {
             duration,
             selectedCourses,
             type,
+            template,
+            letterTitle,
+            responsibilities,
+            startDate,
+            endDate,
+            company,
+            letterDate,
+            acceptBy,
+            workArrangement,
         } = data;
         const uid = str(userId);
+        const isJobOffer = template === 'job-offer-letter';
 
         const { data: userRows } = await run(
             supabase.from('users').select('_id, role, rollNo').eq('_id', uid).limit(1)
@@ -1868,16 +2000,17 @@ export const certificateAPI = {
             throw fail('Teacher not found', 404);
         }
 
-        const { data: existing } = await run(
+        const { data: existingRows } = await run(
             supabase
                 .from('certificates')
-                .select('_id')
+                .select('*')
                 .eq('user', uid)
                 .is('course', null)
-                .limit(1)
         );
-        if (existing && existing.length) {
-            throw fail('Certificate already issued for this teacher', 400);
+        const existingOffer = (existingRows || []).find((r) => isJobOfferLetterRow(r));
+        const existingCert = (existingRows || []).find((r) => !isJobOfferLetterRow(r));
+        if (!isJobOffer && existingCert) {
+            throw fail('Experience Letter already issued for this teacher', 400);
         }
 
         const normalizedRollNo = rollNo ? rollNo.toString().trim() : (targetUser.rollNo || '');
@@ -1895,17 +2028,52 @@ export const certificateAPI = {
         }
 
         const ts = nowISO();
+        const letterFields = {
+            letterTitle: letterTitle ?? null,
+            responsibilities: responsibilities ?? null,
+            startDate: startDate ?? null,
+            endDate: endDate ?? null,
+            company: company ?? null,
+            letterDate: letterDate ?? null,
+            acceptBy: acceptBy ?? null,
+            workArrangement: workArrangement ?? null,
+        };
+        if (isJobOffer && existingOffer) {
+            const offerPatch = {
+                rollNo: normalizedRollNo,
+                skills: skills || 'Instructor',
+                duration: duration || '',
+                passoutDate: passoutDate ?? null,
+                certificateLink: certificateLink ?? null,
+                type: type ?? 'teacher',
+                template: 'job-offer-letter',
+                selectedCourses: Array.isArray(selectedCourses) ? selectedCourses : [],
+                ...letterFields,
+                updatedAt: ts,
+            };
+            const [updated] = (await writeTolerant(
+                (p) => supabase.from('certificates').update(p).eq('_id', existingOffer._id).select(),
+                offerPatch,
+                ['type', 'template', 'letterTitle', 'responsibilities', 'startDate', 'endDate',
+                    'company', 'letterDate', 'acceptBy', 'workArrangement'],
+                'Failed to update job offer letter'
+            )) || [];
+            return ok({ success: true, certificate: updated, reissued: true });
+        }
+
         const certRow = {
             _id: newId(),
             user: uid,
             course: null,
             rollNo: normalizedRollNo,
-            skills: skills || 'Teaching',
+            skills: skills || (isJobOffer ? 'Instructor' : 'Teaching'),
             duration: duration || '',
             passoutDate: passoutDate ?? null,
             certificateLink: certificateLink ?? null,
-            type: type ?? null,
+            type: type ?? 'teacher',
+            template: template ?? 'techer-experience-letter',
             selectedCourses: Array.isArray(selectedCourses) ? selectedCourses : [],
+            ...letterFields,
             issuedAt: ts,
             issuedBy: str(user._id),
             createdAt: ts,
@@ -1915,8 +2083,9 @@ export const certificateAPI = {
         const [certificate] = (await writeTolerant(
             (patch) => supabase.from('certificates').insert(patch).select(),
             certRow,
-            ['type'],
-            'Failed to issue teacher certificate'
+            ['type', 'template', 'letterTitle', 'responsibilities', 'startDate', 'endDate',
+                'company', 'letterDate', 'acceptBy', 'workArrangement'],
+            isJobOffer ? 'Failed to issue job offer letter' : 'Failed to issue experience letter'
         )) || [];
 
         return ok({ success: true, certificate }, 201);

@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { ChevronDown, SlidersHorizontal } from 'lucide-react';
 import { formatCertIssueDate } from './renderCustomCertificate';
-import { toCertificateDuration } from '../../utils/duration';
 
 /**
  * Editable form fields for the Student & Internship Certificate Generators
@@ -18,14 +17,6 @@ const CustomCertificateFields = ({
     const isIntern = kind === 'internship';
 
     const update = (field, value) => onChange({ ...data, [field]: value });
-
-    /**
-     * Duration must always read as months ("3 Months") — typing a date
-     * ("Jan 2025 - Mar 2025" / "2025-03-20") converts it to the real month
-     * count measured up to the certificate / passout date.
-     */
-    const normalizeDuration = (value) =>
-        toCertificateDuration(value, { end: passoutDate || data?.issueDate || null }) || '';
 
     const handleDateChange = (isoDate) => {
         onPassoutDateChange?.(isoDate);
@@ -98,7 +89,6 @@ const CustomCertificateFields = ({
                         type="text"
                         value={data.duration || ''}
                         onChange={(e) => update('duration', e.target.value)}
-                        onBlur={(e) => update('duration', normalizeDuration(e.target.value))}
                         className="w-full px-3 py-2.5 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 focus:border-primary rounded-xl outline-none font-bold text-sm dark:text-white"
                         placeholder={isIntern ? "3 months'" : '3 Months'}
                     />
@@ -164,7 +154,7 @@ const CustomCertificateFields = ({
                             onChange({
                                 ...data,
                                 skills: nextSkills,
-                                showSkills: nextSkills.trim().length > 0 ? data.showSkills || true : false,
+                                showSkills: nextSkills.trim().length > 0 ? data.showSkills : false,
                             });
                         }}
                         className="w-full px-3 py-2.5 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 focus:border-primary rounded-xl outline-none font-medium text-sm dark:text-white"

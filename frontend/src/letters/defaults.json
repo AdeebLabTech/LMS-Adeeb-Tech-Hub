@@ -49,7 +49,7 @@
       "workingHours": "[Working Hours]",
       "workLocation": "Green Town, Bahawalpur",
       "probationPeriod": "[Duration]",
-      "workArrangement": "Remote and Full-time",
+      "workArrangement": "Remote, Full-time",
       "letterTitle": "JOB OFFER LETTER",
       "bodyHtml": "<p>Yahan apna letter data likhein.</p>"
     },
@@ -101,7 +101,7 @@
       "workingHours": "[Working Hours]",
       "workLocation": "Green Town, Bahawalpur",
       "probationPeriod": "[Duration]",
-      "workArrangement": "Remote and Full-time"
+      "workArrangement": "Remote, Full-time"
     },
     "techer-experience-letter": {
       "letterTitle": "EXPERIENCE LETTER",

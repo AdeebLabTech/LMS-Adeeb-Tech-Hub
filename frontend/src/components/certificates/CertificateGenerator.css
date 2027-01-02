@@ -2,6 +2,14 @@
    Both render at exact A4 Landscape (297 x 210) using container-query units (cqw). */
 
 @font-face {
+  font-family: 'Roboto Condensed';
+  src: url('/certificates/fonts/RobotoCondensed-Variable.woff2') format('woff2');
+  font-weight: 400 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
   font-family: 'Allison Script';
   src: url('/certificates/student/fonts/Allison_Script.otf') format('opentype');
   font-weight: 400;
@@ -44,8 +52,8 @@
   aspect-ratio: 297 / 210;
   background: #fff center / 100% 100% no-repeat;
   overflow: hidden;
-  font-family: 'Arial Narrow', 'Liberation Sans Narrow', 'Roboto Condensed', 'DejaVu Sans Condensed', Arial, sans-serif;
-  font-stretch: condensed;
+  font-family: Arial, 'Liberation Sans', Helvetica, sans-serif;
+  font-stretch: normal;
   color: #111;
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
@@ -152,7 +160,7 @@
   aspect-ratio: 297 / 210;
   background: #fff;
   overflow: hidden;
-  font-family: 'Arial Narrow', Arial, Helvetica, sans-serif;
+  font-family: Arial, 'Liberation Sans', Helvetica, sans-serif;
   color: #1c2b39;
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
@@ -168,7 +176,7 @@
 .intern-cert-scope .cert-logos img { height: 8.4cqw; width: 8.4cqw; object-fit: contain; }
 .intern-cert-scope .cert-institute {
   top: 13.0cqw; left: 3cqw; right: 3cqw; text-align: center;
-  font-family: 'Jaguar jugglers', 'Arial Narrow', Arial, sans-serif;
+  font-family: 'Jaguar jugglers', Arial, 'Liberation Sans', Helvetica, sans-serif;
   font-size: 6.8cqw; letter-spacing: 0.02em; line-height: 1.05;
   white-space: nowrap; overflow: hidden;
 }

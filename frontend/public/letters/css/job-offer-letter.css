@@ -38,7 +38,7 @@
 .letter-scope .contact { margin-left: 2cqw; border-left: .28cqw solid #111; padding-left: 2.6cqw; font-size: 1.7cqw; line-height: 1.72; white-space: nowrap; color: #111; }
 .letter-scope .header-bar { width: 100%; margin: 1.4cqw 0 0; display: block; }
 .letter-scope .letter-footer { position: absolute; left: 5cqw; right: 5cqw; bottom: 1.6cqw; width: calc(100% - 10cqw); display: block; }
-.letter-scope .qr-row { position: absolute; right: 6cqw; bottom: 12.8cqw; display: flex; align-items: flex-end; gap: 1.4cqw; }
+.letter-scope .qr-row { position: absolute; right: 6cqw; bottom: 10.8cqw; display: flex; align-items: flex-end; gap: 1.4cqw; }
 .letter-scope .qr-row .ref { font-size: 1.4cqw; color: #333; padding-bottom: .6cqw; }
 .letter-scope .qr-row img { width: 6.8cqw; height: 6.8cqw; }
 .letter-scope .letter-content { position: relative; padding: 1.6cqw 7cqw 11cqw; }
@@ -74,7 +74,7 @@
 .letter-scope .sign-line { border-bottom: .18cqw solid #333; margin-bottom: 1cqw; width: 68%; }
 .letter-scope .sign-right .nm { font-weight: 800; }
 .letter-scope .sign-right div { line-height: 1.45; }
-.letter-scope .qr-row { position: absolute; right: 6cqw; bottom: 12.8cqw; display: flex; align-items: flex-end; gap: 1.4cqw; }
+.letter-scope .qr-row { position: absolute; right: 6cqw; bottom: 10.8cqw; display: flex; align-items: flex-end; gap: 1.4cqw; }
 .letter-scope .qr-row .ref { font-size: 1.45cqw; color: #333; padding-bottom: .6cqw; }
 .letter-scope .qr-row img { width: 8.6cqw; height: 8.6cqw; }
 .letter-scope .footer { position: absolute; left: 0; right: 0; bottom: 0; padding: 0 4cqw 2cqw; background: #fff; }

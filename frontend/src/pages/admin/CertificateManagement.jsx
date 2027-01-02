@@ -13,13 +13,13 @@ import CustomCertificateFields from '../../components/certificates/CustomCertifi
 import {
     buildCustomCertData,
     generateCustomCertificatePdfUrl,
+    pickPersistableCertData,
 } from '../../components/certificates/renderCustomCertificate';
 import { courseAPI, enrollmentAPI, certificateAPI } from '../../services/api';
 import {
-    CERT_TYPES, certTypeForRole, defaultTemplateFor, buildCertificateLetterData,
+    CERT_TYPES, certTypeForRole, defaultTemplateFor, buildCertificateLetterData, defaultCampusCompany,
 } from '../../letters/certificateTemplates';
 import { generateCertificatePdfUrl } from '../../letters/generateCertificate';
-import { LETTER_LABELS } from '../../letters/index';
 import { loadLetterDefaults, DEFAULTS as LETTER_DEFAULTS } from '../../letters/letterDefaults';
 import { formatDate } from '../../utils/dateFormatter';
 import { toMonthsDuration, toCertificateDuration, monthsCountText } from '../../utils/duration';
@@ -39,6 +39,11 @@ const isOfferLetterCert = (certificate) =>
     Boolean(certificate?.isOfferLetter) ||
     certificate?.template === 'internship-offer-letter' ||
     (typeof certificate?.certificateLink === 'string' && /\/offer-letter-/i.test(certificate.certificateLink));
+
+const isJobOfferLetterCert = (certificate) =>
+    Boolean(certificate?.isJobOfferLetter) ||
+    certificate?.template === 'job-offer-letter' ||
+    (typeof certificate?.certificateLink === 'string' && /\/job-offer-letter-/i.test(certificate.certificateLink));
 
 const resolveCertType = (certificate, user) => {
     if (isOfferLetterCert(certificate)) return 'internship';
@@ -60,6 +65,17 @@ const courseDurationText = (course, end) =>
     || monthsCountText(course?.durationMonths)
     || '3 Months';
 
+const formatTeacherDisplayName = (prefix, name) => {
+    const cleanName = String(name || '').trim();
+    const cleanPrefix = String(prefix || '').trim();
+    if (!cleanPrefix || !cleanName) return cleanName;
+    if (/^(Mr|Ms|Mrs|Dr)\.?\s/i.test(cleanName)) return cleanName;
+    return `${cleanPrefix} ${cleanName}`;
+};
+
+const defaultTeacherPrefix = (teacher) =>
+    /^f(emale)?$/i.test(String(teacher?.gender || '').trim()) ? 'Ms.' : 'Mr.';
+
 const CertificateManagement = () => {
     const { user } = useSelector((state) => state.auth);
     const [searchQuery, setSearchQuery] = useState('');
@@ -76,6 +92,16 @@ const CertificateManagement = () => {
         const month = String(date.getMonth() + 1).padStart(2, '0');
         const day = String(date.getDate()).padStart(2, '0');
         return `${year}-${month}-${day}`;
+    };
+
+    // Stored letter dates may be ISO ("2026-01-02") or rendered ("02-Jan-2026").
+    // Date inputs only accept ISO, so normalise whatever comes back.
+    const toDateInput = (value) => {
+        if (!value) return '';
+        const raw = String(value).trim();
+        if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
+        const parsed = new Date(raw);
+        return Number.isNaN(parsed.getTime()) ? '' : getLocalDateString(parsed);
     };
     /**
      * Months a certificate should show:
@@ -118,14 +144,18 @@ const CertificateManagement = () => {
     // Editable offer-letter data (controlled by InternshipOfferLetterPanel).
     const [issueOfferLetter, setIssueOfferLetter] = useState(null);
     const [editOfferLetter, setEditOfferLetter] = useState(null);
-    const [teacherCertModal, setTeacherCertModal] = useState({ open: false, teacher: null });
-    const [teacherCertData, setTeacherCertData] = useState({ rollNo: '', skills: '', duration: '', passoutDate: getLocalDateString(new Date()), selectedCourses: [] });
+    const [teacherCertModal, setTeacherCertModal] = useState({ open: false, teacher: null, docType: 'experience-letter' });
+    const [teacherCertData, setTeacherCertData] = useState({ rollNo: '', namePrefix: 'Mr.', teacherName: '', skills: '', duration: '', startDate: '', endDate: '', passoutDate: getLocalDateString(new Date()), selectedCourses: [], responsibilities: '', letterTitle: 'EXPERIENCE LETTER', company: '', letterDate: '', acceptBy: '', workArrangement: '' });
     const [isBackfilling, setIsBackfilling] = useState(false);
 
     // Letter Pad data (shared brand/signature/NTN defaults) + the template the
     // admin picked for the certificate being generated.
     const [letterDefaults, setLetterDefaults] = useState(LETTER_DEFAULTS);
     const [selectedTemplate, setSelectedTemplate] = useState(defaultTemplateFor('student'));
+    // `certificates` columns that are missing from the DB: edits to those
+    // letter fields are dropped on save, so the SQL has to be shown.
+    const [missingLetterColumns, setMissingLetterColumns] = useState([]);
+    const [missingColsDismissed, setMissingColsDismissed] = useState(false);
 
     // Modal Edit State
     const [editData, setEditData] = useState({
@@ -142,13 +172,34 @@ const CertificateManagement = () => {
     // Edit Certificate State
     const [editCertData, setEditCertData] = useState({
         rollNo: '',
+        namePrefix: 'Mr.',
+        teacherName: '',
         skills: '',
         duration: '',
-        passoutDate: ''
+        startDate: '',
+        endDate: '',
+        passoutDate: '',
+        responsibilities: '',
+        letterTitle: '',
+        company: '',
+        letterDate: '',
+        acceptBy: '',
+        workArrangement: '',
+        selectedCourses: []
     });
 
     useEffect(() => {
         fetchAllData();
+    }, []);
+
+    // Letter fields only persist when the optional columns exist — probe once
+    // so the admin sees the ALTER TABLE SQL instead of silent data loss.
+    useEffect(() => {
+        certificateAPI.checkLetterColumns?.()
+            .then((cols) => {
+                if (Array.isArray(cols) && cols.length) setMissingLetterColumns(cols);
+            })
+            .catch(() => {});
     }, []);
 
     // Shared Adeeb letter data (brand, NTN, signature) used by every preview.
@@ -369,11 +420,13 @@ const CertificateManagement = () => {
                 template = customKind === 'internship' ? 'custom-internship' : 'custom-student';
             }
 
-            const savedRollNo = editData.rollNo || certData.serialNumber || student.rollNo || '';
+            const savedRollNo = String(certData.serialNumber ?? editData.rollNo ?? student.rollNo ?? '').trim();
             const savedSkills = customKind === 'internship'
-                ? (certData.course || course.title || course.name || editData.skills)
-                : (certData.skills || certData.course || course.title || course.name || editData.skills);
-            const savedDuration = certDurationMonths(certData.duration || editData.duration || course?.duration, editData.passoutDate) || '';
+                ? String(certData.course ?? course.title ?? course.name ?? editData.skills ?? '').trim()
+                : String(certData.skills ?? certData.course ?? course.title ?? course.name ?? editData.skills ?? '');
+            const savedDuration = String(certData.duration ?? editData.duration ?? '').trim();
+
+            const savedCustomData = isOfferLetter ? null : pickPersistableCertData(certData);
 
             // 2. Store the generated file against the certificate record
             if (confirmModal.request) {
@@ -384,7 +437,8 @@ const CertificateManagement = () => {
                     passoutDate: editData.passoutDate,
                     certificateLink,
                     type: certType,
-                    template
+                    template,
+                    customData: savedCustomData
                 });
             } else {
                 await certificateAPI.issue({
@@ -396,7 +450,8 @@ const CertificateManagement = () => {
                     passoutDate: editData.passoutDate,
                     certificateLink,
                     type: certType,
-                    template
+                    template,
+                    customData: savedCustomData
                 });
             }
             alert(`${isOfferLetter ? 'Offer Letter' : 'Certificate'} generated and issued successfully!`);
@@ -430,13 +485,16 @@ const CertificateManagement = () => {
         const resolvedType = resolveCertType(cert, student);
         const passoutDate = cert?.passoutDate ? getLocalDateString(new Date(cert.passoutDate)) : getLocalDateString(new Date());
         const skills = cert?.skills || course.title || course.name || '';
-        // Course certificates always show months; teacher experience letters
-        // keep their "Jan 2024 - Dec 2024" range (joining / ending dates).
-        const duration = resolvedType === 'teacher'
-            ? (cert?.duration || course.duration || '')
-            : await resolveDurationFor(student, course, cert?.passoutDate || passoutDate, cert?.duration, {
-                useVerifiedChallans: !isOffer,
-            });
+        // Preserve the duration already saved on the certificate; only compute
+        // from verified challans / course duration when empty.
+        const savedCertDuration = String(cert?.duration || '').trim();
+        const duration = savedCertDuration
+            ? savedCertDuration
+            : (resolvedType === 'teacher'
+                ? (course.duration || '')
+                : await resolveDurationFor(student, course, cert?.passoutDate || passoutDate, cert?.duration, {
+                    useVerifiedChallans: !isOffer,
+                }));
         const rollNo = cert?.rollNo || student.rollNo || '';
 
         setEditCertModal({ open: true, certificate: cert, student, course });
@@ -468,9 +526,30 @@ const CertificateManagement = () => {
                 certificate: { ...cert, rollNo, skills, duration, passoutDate },
             }));
         } else {
-            setSelectedTemplate(defaultTemplateFor('teacher'));
+            const isJobOffer = isJobOfferLetterCert(cert);
+            setSelectedTemplate(isJobOffer ? 'job-offer-letter' : defaultTemplateFor('teacher'));
             setEditCustomCert(null);
             setEditOfferLetter(null);
+            setEditCertData({
+                rollNo,
+                namePrefix: defaultTeacherPrefix(student),
+                teacherName: student.name || '',
+                skills,
+                duration,
+                startDate: toDateInput(cert?.startDate),
+                endDate: toDateInput(cert?.endDate),
+                passoutDate,
+                selectedCourses: Array.isArray(cert?.selectedCourses) ? [...cert.selectedCourses] : [],
+                responsibilities: cert?.responsibilities
+                    || (isJobOffer
+                        ? jobOfferResponsibilitiesDefault()
+                        : buildDefaultResponsibilities(cert?.selectedCourses || [], skills)),
+                letterTitle: cert?.letterTitle || (isJobOffer ? 'JOB OFFER LETTER' : 'EXPERIENCE LETTER'),
+                company: cert?.company || teacherCompanyDefault(),
+                letterDate: toDateInput(cert?.letterDate) || jobOfferLetterDateDefault(),
+                acceptBy: toDateInput(cert?.acceptBy) || jobOfferAcceptByDefault(),
+                workArrangement: cert?.workArrangement || jobOfferWorkArrangementDefault(),
+            });
         }
     };
 
@@ -534,20 +613,23 @@ const CertificateManagement = () => {
                 });
                 updatePayload = {
                     ...editCertData,
-                    duration: certDurationMonths(certData.duration || editCertData.duration, editCertData.passoutDate) || '',
+                    rollNo: String(certData.serialNumber ?? editCertData.rollNo ?? '').trim(),
+                    duration: String(certData.duration ?? editCertData.duration ?? '').trim(),
                     skills: customKind === 'internship'
-                        ? (certData.course || editCertData.skills)
-                        : (certData.skills || certData.course || editCertData.skills),
+                        ? String(certData.course ?? editCertData.skills ?? '').trim()
+                        : String(certData.skills ?? certData.course ?? editCertData.skills ?? ''),
                     certificateLink,
                     type: certType,
                     template,
+                    customData: pickPersistableCertData(certData),
                 };
             } else {
-                const template = selectedTemplate;
+                const isTeacherJobOffer = isJobOfferLetterCert(cert);
+                const template = isTeacherJobOffer ? 'job-offer-letter' : (selectedTemplate || 'techer-experience-letter');
                 const letterData = buildCertificateLetterData({
                     certType,
                     template,
-                    user: student,
+                    user: { ...student, name: formatTeacherDisplayName(editCertData.namePrefix, editCertData.teacherName || student.name) },
                     course: editCertModal.course || {},
                     certificate: { ...cert, ...editCertData },
                     defaults: letterDefaults,
@@ -556,7 +638,7 @@ const CertificateManagement = () => {
                     type: template,
                     data: letterData,
                     userId: cert.user || student._id || student.id,
-                    certType,
+                    certType: isTeacherJobOffer ? 'job-offer-letter' : certType,
                 });
                 updatePayload = { ...editCertData, certificateLink, type: certType, template };
             }
@@ -619,40 +701,94 @@ const CertificateManagement = () => {
         }
     };
 
-    const handleOpenTeacherCertModal = (teacher) => {
-        setTeacherCertModal({ open: true, teacher });
-        // Pre-select all assigned courses by default
-        const allCourseNames = (teacher.assignedCourses || []).map(c => c.title);
-        setSelectedTemplate(defaultTemplateFor('teacher'));
+    const buildDefaultResponsibilities = (courses = [], fallbackSkill = '') => {
+        const unique = [...new Set((courses || []).filter(Boolean))];
+        if (unique.length) return `Training and teaching ${unique.join(', ')}.`;
+        if (fallbackSkill) return `Training and teaching ${fallbackSkill}.`;
+        return 'Training, mentoring and assessing students.';
+    };
+
+    // Job Offer Letter responsibilities come from the Letter Pad default when
+    // nothing was saved — show that same text in the edit box instead of blank.
+    const jobOfferResponsibilitiesDefault = () =>
+        letterDefaults?.letters?.['job-offer-letter']?.responsibilities
+        || LETTER_DEFAULTS?.letters?.['job-offer-letter']?.responsibilities
+        || '';
+
+    const jobOfferLetterDefault = (key, fallback) =>
+        letterDefaults?.letters?.['job-offer-letter']?.[key]
+        || LETTER_DEFAULTS?.letters?.['job-offer-letter']?.[key]
+        || fallback;
+
+    // Same defaults the Job Offer Letter renders with, as YYYY-MM-DD for the
+    // date inputs.
+    const jobOfferAcceptByDefault = () => {
+        const raw = jobOfferLetterDefault('acceptBy', '');
+        const parsed = raw ? new Date(raw) : null;
+        return parsed && !Number.isNaN(parsed.getTime())
+            ? getLocalDateString(parsed)
+            : getLocalDateString(new Date());
+    };
+    const jobOfferLetterDateDefault = () => getLocalDateString(new Date());
+    const teacherCompanyDefault = () => defaultCampusCompany(letterDefaults || LETTER_DEFAULTS);
+    const jobOfferWorkArrangementDefault = () =>
+        String(jobOfferLetterDefault('workArrangement', 'Remote, Full-time')).replace(/\s+and\s+/gi, ', ');
+
+    const handleOpenTeacherCertModal = (teacher, docType = 'experience-letter') => {
+        const isJobOffer = docType === 'job-offer-letter';
+        setTeacherCertModal({ open: true, teacher, docType });
+        const allCourseNames = [...new Set((teacher.assignedCourses || []).map(c => c.title).filter(Boolean))];
+        const defaultSkill = teacher.specialization || (isJobOffer ? 'Instructor' : 'Teaching');
+        setSelectedTemplate(isJobOffer ? 'job-offer-letter' : defaultTemplateFor('teacher'));
         setTeacherCertData({
-            rollNo: '',  // Admin enters the unique number manually
-            skills: teacher.specialization || 'Teaching',
-            duration: '',
+            rollNo: teacher.rollNo || '',
+            namePrefix: defaultTeacherPrefix(teacher),
+            teacherName: teacher.name || '',
+            skills: defaultSkill,
+            duration: isJobOffer ? '6 Months' : '',
+            startDate: teacher.createdAt ? getLocalDateString(new Date(teacher.createdAt)) : getLocalDateString(new Date()),
+            endDate: getLocalDateString(new Date()),
             passoutDate: getLocalDateString(new Date()),
-            selectedCourses: allCourseNames
+            selectedCourses: allCourseNames,
+            responsibilities: isJobOffer ? jobOfferResponsibilitiesDefault() : buildDefaultResponsibilities(allCourseNames, defaultSkill),
+            letterTitle: isJobOffer ? 'JOB OFFER LETTER' : 'EXPERIENCE LETTER',
+            company: teacherCompanyDefault(),
+            letterDate: jobOfferLetterDateDefault(),
+            acceptBy: isJobOffer ? jobOfferAcceptByDefault() : '',
+            workArrangement: isJobOffer ? jobOfferWorkArrangementDefault() : '',
         });
     };
 
     const handleIssueTeacherCert = async () => {
         if (!teacherCertModal.teacher) return;
-        if (!window.confirm(`Generate and issue the experience certificate to ${teacherCertModal.teacher.name}?`)) return;
+        const isJobOffer = teacherCertModal.docType === 'job-offer-letter';
+        const docLabel = isJobOffer ? 'Job Offer Letter' : 'EXPERIENCE LETTER';
+        if (!window.confirm(`Generate and issue the ${docLabel} to ${teacherCertModal.teacher.name}?`)) return;
         setIsIssuing(true);
         try {
             const teacher = teacherCertModal.teacher;
             const certType = 'teacher';
-            const template = selectedTemplate;
+            const template = isJobOffer ? 'job-offer-letter' : 'techer-experience-letter';
 
             const letterData = buildCertificateLetterData({
                 certType,
                 template,
-                user: teacher,
+                user: { ...teacher, name: formatTeacherDisplayName(teacherCertData.namePrefix, teacherCertData.teacherName || teacher.name) },
                 course: {},
                 certificate: {
                     rollNo: teacherCertData.rollNo,
                     skills: teacherCertData.skills,
                     duration: teacherCertData.duration,
+                    startDate: teacherCertData.startDate,
+                    endDate: teacherCertData.endDate,
                     passoutDate: teacherCertData.passoutDate,
                     selectedCourses: teacherCertData.selectedCourses,
+                    responsibilities: teacherCertData.responsibilities,
+                    letterTitle: teacherCertData.letterTitle,
+                    company: teacherCertData.company,
+                    letterDate: teacherCertData.letterDate,
+                    acceptBy: teacherCertData.acceptBy,
+                    workArrangement: teacherCertData.workArrangement,
                 },
                 defaults: letterDefaults,
             });
@@ -661,7 +797,7 @@ const CertificateManagement = () => {
                 type: template,
                 data: letterData,
                 userId: teacher._id,
-                certType,
+                certType: isJobOffer ? 'job-offer-letter' : 'teacher',
             });
 
             await certificateAPI.issueTeacher({
@@ -672,14 +808,23 @@ const CertificateManagement = () => {
                 passoutDate: teacherCertData.passoutDate,
                 certificateLink,
                 type: certType,
-                selectedCourses: teacherCertData.selectedCourses
+                template,
+                selectedCourses: teacherCertData.selectedCourses,
+                letterTitle: teacherCertData.letterTitle,
+                responsibilities: teacherCertData.responsibilities,
+                startDate: teacherCertData.startDate,
+                endDate: teacherCertData.endDate,
+                company: teacherCertData.company,
+                letterDate: teacherCertData.letterDate,
+                acceptBy: teacherCertData.acceptBy,
+                workArrangement: teacherCertData.workArrangement
             });
-            alert('Teacher certificate generated and issued successfully!');
+            alert(`${docLabel} generated and issued successfully!`);
             fetchAllData();
-            setTeacherCertModal({ open: false, teacher: null });
+            setTeacherCertModal({ open: false, teacher: null, docType: 'experience-letter' });
         } catch (error) {
-            console.error('Error issuing teacher certificate:', error);
-            alert(error.response?.data?.message || error.message || 'Failed to issue certificate');
+            console.error('Error issuing teacher document:', error);
+            alert(error.response?.data?.message || error.message || `Failed to issue ${docLabel}`);
         } finally {
             setIsIssuing(false);
         }
@@ -817,6 +962,8 @@ const CertificateManagement = () => {
             t.rollNo?.includes(searchQuery);
 
         if (!matchesSearch) return false;
+        if (enrollmentStatusFilter === 'completed' && !t.certificateIssued) return false;
+        if (enrollmentStatusFilter === 'active' && t.certificateIssued) return false;
         if (isDateRangeActive) return t.certificateIssued && isCertificateInDateRange(t.certificate);
         return true;
     });
@@ -875,6 +1022,39 @@ const CertificateManagement = () => {
                 icon={Award}
                 actions={<AssignScreenButton screenId="certificate_management" />}
             />
+
+            {/* Optional letter columns are missing — edits would be dropped. */}
+            {missingLetterColumns.length > 0 && !missingColsDismissed && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+                    <div className="mb-1 flex items-start justify-between gap-3">
+                        <p className="font-black uppercase tracking-widest">Letter text boxes won&apos;t save</p>
+                        <button
+                            type="button"
+                            onClick={() => setMissingColsDismissed(true)}
+                            className="-mr-1 rounded-md px-1.5 py-0.5 text-sm leading-none font-bold text-amber-700 hover:bg-amber-200/70 dark:text-amber-200 dark:hover:bg-amber-500/20"
+                            aria-label="Dismiss"
+                        >
+                            ✕
+                        </button>
+                    </div>
+                    <p className="mb-2">
+                        The <span className="font-mono font-bold">certificates</span> table is missing:{' '}
+                        <span className="font-mono font-bold">{missingLetterColumns.join(', ')}</span>.
+                        Values typed in those boxes are dropped on save — run this once in the Supabase SQL Editor:
+                    </p>
+                    <pre className="overflow-x-auto rounded-lg bg-black/5 px-3 py-2 font-mono text-[11px] leading-relaxed dark:bg-black/30">{`alter table public.certificates
+  add column if not exists "type" text,
+  add column if not exists "template" text,
+  add column if not exists "letterTitle" text,
+  add column if not exists "responsibilities" text,
+  add column if not exists "startDate" text,
+  add column if not exists "endDate" text,
+  add column if not exists "company" text,
+  add column if not exists "letterDate" text,
+  add column if not exists "acceptBy" text,
+  add column if not exists "workArrangement" text;`}</pre>
+                </div>
+            )}
 
             {/* Stats */}
             <Reveal delay={0.05}>
@@ -1366,7 +1546,19 @@ const CertificateManagement = () => {
                                 className="bg-transparent border-none outline-none w-full text-gray-700 placeholder:text-gray-400"
                             />
                         </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_1fr_auto] gap-3">
+                            <div>
+                                <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Status</label>
+                                <select
+                                    value={enrollmentStatusFilter}
+                                    onChange={(e) => setEnrollmentStatusFilter(e.target.value)}
+                                    className="w-full px-4 py-3 bg-gray-50 border border-transparent focus:border-blue-500/20 focus:bg-white rounded-2xl transition-all outline-none text-sm font-bold text-gray-700 cursor-pointer"
+                                >
+                                    <option value="all">All Teachers</option>
+                                    <option value="active">Active</option>
+                                    <option value="completed">Completed</option>
+                                </select>
+                            </div>
                             <div>
                                 <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Start Date</label>
                                 <input
@@ -1386,7 +1578,7 @@ const CertificateManagement = () => {
                                     className="w-full px-4 py-3 bg-gray-50 border border-transparent focus:border-blue-500/20 focus:bg-white rounded-2xl transition-all outline-none text-sm font-bold text-gray-700"
                                 />
                             </div>
-                            {(searchQuery || isDateRangeActive) && (
+                            {(searchQuery || isDateRangeActive || enrollmentStatusFilter !== 'all') && (
                                 <button
                                     onClick={clearFilters}
                                     className="self-end flex items-center justify-center gap-2 px-4 py-3 text-rose-500 hover:bg-rose-50 rounded-xl transition-all text-sm font-bold uppercase tracking-widest"
@@ -1440,55 +1632,135 @@ const CertificateManagement = () => {
                                                     </td>
                                                     <td className="px-6 py-4 text-xs text-gray-500">{teacher.specialization || '—'}</td>
                                                     <td className="px-6 py-4 text-xs font-medium">
-                                                        {teacher.certificateIssued ? (
-                                                            <div className="flex items-center gap-1 text-primary">
-                                                                <CheckCircle className="w-4 h-4" />
-                                                                Certified
-                                                            </div>
-                                                        ) : (
-                                                            <div className="text-gray-400">Not Issued</div>
-                                                        )}
+                                                        <div className="space-y-1.5">
+                                                            {teacher.offerLetterIssued ? (
+                                                                <div className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                                                                    <CheckCircle className="w-3.5 h-3.5 shrink-0" />
+                                                                    Job Offer Issued
+                                                                </div>
+                                                            ) : (
+                                                                <div className="text-gray-400 dark:text-gray-500 whitespace-nowrap">No Job Offer</div>
+                                                            )}
+                                                            {teacher.certificateIssued ? (
+                                                                <div className="flex items-center gap-1 text-primary whitespace-nowrap">
+                                                                    <CheckCircle className="w-3.5 h-3.5 shrink-0" />
+                                                                    Completed
+                                                                </div>
+                                                            ) : (
+                                                                <div className="text-gray-400 dark:text-gray-500 whitespace-nowrap">Not Issued</div>
+                                                            )}
+                                                        </div>
                                                     </td>
                                                     <td className="px-6 py-4 text-xs text-gray-600">
-                                                        {teacher.certificate?.passoutDate ? formatDate(teacher.certificate.passoutDate) : '—'}
+                                                        {teacher.certificate?.passoutDate ? formatDate(teacher.certificate.passoutDate) : (teacher.offerLetter?.passoutDate ? formatDate(teacher.offerLetter.passoutDate) : '—')}
                                                     </td>
                                                     <td className="px-6 py-4">
-                                                        <div className="flex items-center gap-2">
-                                                            {teacher.certificateIssued ? (
-                                                                <>
+                                                        <div className="flex flex-col gap-1.5">
+                                                            <div className="flex items-center gap-1.5">
+                                                                {teacher.offerLetterIssued ? (
+                                                                    <>
+                                                                        <button
+                                                                            onClick={() => {
+                                                                                setEditCertModal({ open: true, certificate: teacher.offerLetter, student: teacher, course: null });
+                                                                                setSelectedTemplate('job-offer-letter');
+                                                                                setEditCertData({
+                                                                                    rollNo: teacher.offerLetter?.rollNo || teacher.rollNo || '',
+                                                                                    namePrefix: defaultTeacherPrefix(teacher),
+                                                                                    teacherName: teacher.name || '',
+                                                                                    skills: teacher.offerLetter?.skills || teacher.specialization || 'Instructor',
+                                                                                    duration: teacher.offerLetter?.duration || '6 Months',
+                                                                                    startDate: toDateInput(teacher.offerLetter?.startDate),
+                                                                                    endDate: toDateInput(teacher.offerLetter?.endDate),
+                                                                                    passoutDate: teacher.offerLetter?.passoutDate ? new Date(teacher.offerLetter.passoutDate).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
+                                                                                    selectedCourses: Array.isArray(teacher.offerLetter?.selectedCourses)
+                                                                                        ? [...teacher.offerLetter.selectedCourses]
+                                                                                        : (teacher.assignedCourses || []).map(c => c.title).filter(Boolean),
+                                        responsibilities: teacher.offerLetter?.responsibilities || jobOfferResponsibilitiesDefault(),
+                                        letterTitle: teacher.offerLetter?.letterTitle || 'JOB OFFER LETTER',
+                                        company: teacher.offerLetter?.company || teacherCompanyDefault(),
+                                        letterDate: toDateInput(teacher.offerLetter?.letterDate) || jobOfferLetterDateDefault(),
+                                        acceptBy: toDateInput(teacher.offerLetter?.acceptBy) || jobOfferAcceptByDefault(),
+                                        workArrangement: teacher.offerLetter?.workArrangement || jobOfferWorkArrangementDefault()
+                                    });
+                                                                            }}
+                                                                            className="inline-flex items-center gap-1 px-2 py-1 hover:bg-emerald-50 dark:hover:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400 rounded-lg text-[11px] font-bold transition-all whitespace-nowrap"
+                                                                            title="Edit Job Offer Letter"
+                                                                        >
+                                                                            <FileText className="w-3.5 h-3.5" />
+                                                                            Edit Offer
+                                                                        </button>
+                                                                        <button
+                                                                            onClick={() => handleDeleteCertificate(teacher.offerLetter._id, 'job offer letter')}
+                                                                            className="p-1.5 hover:bg-red-50 dark:hover:bg-red-900/30 text-red-600 dark:text-red-400 rounded-lg transition-all"
+                                                                            title="Delete Job Offer Letter"
+                                                                        >
+                                                                            <Trash2 className="w-3.5 h-3.5" />
+                                                                        </button>
+                                                                    </>
+                                                                ) : (
                                                                     <button
-                                                                        onClick={() => {
-                                                                            setEditCertModal({ open: true, certificate: teacher.certificate, student: teacher, course: null });
-                                                                            setSelectedTemplate(defaultTemplateFor(resolveCertType(teacher.certificate, teacher)));
-                                                                            setEditCertData({
-                                                                                rollNo: teacher.certificate?.rollNo || teacher.rollNo || '',
-                                                                                skills: teacher.certificate?.skills || teacher.specialization || '',
-                                                                                duration: teacher.certificate?.duration || '',
-                                                                                passoutDate: teacher.certificate?.passoutDate ? new Date(teacher.certificate.passoutDate).toISOString().split('T')[0] : new Date().toISOString().split('T')[0]
-                                                                            });
-                                                                        }}
-                                                                        className="p-2 hover:bg-blue-50 text-blue-600 rounded-lg transition-all"
-                                                                        title="Edit Certificate"
+                                                                        onClick={() => handleOpenTeacherCertModal(teacher, 'job-offer-letter')}
+                                                                        className="inline-flex items-center gap-1 px-2 py-1 hover:bg-emerald-50 dark:hover:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400 rounded-lg text-[11px] font-bold transition-all whitespace-nowrap"
+                                                                        title="Issue Job Offer Letter"
                                                                     >
-                                                                        <Edit2 className="w-5 h-5" />
+                                                                        <FileText className="w-3.5 h-3.5" />
+                                                                        Issue Offer
                                                                     </button>
+                                                                )}
+                                                            </div>
+                                                            <div className="flex items-center gap-1.5">
+                                                                {teacher.certificateIssued ? (
+                                                                    <>
+                                                                        <button
+                                                                            onClick={() => {
+                                                                                setEditCertModal({ open: true, certificate: teacher.certificate, student: teacher, course: null });
+                                                                                setSelectedTemplate('techer-experience-letter');
+                                                                                setEditCertData({
+                                                                                    rollNo: teacher.certificate?.rollNo || teacher.rollNo || '',
+                                                                                    namePrefix: defaultTeacherPrefix(teacher),
+                                                                                    teacherName: teacher.name || '',
+                                                                                    skills: teacher.certificate?.skills || teacher.specialization || '',
+                                                                                    duration: teacher.certificate?.duration || '',
+                                                                                    startDate: toDateInput(teacher.certificate?.startDate),
+                                                                                    endDate: toDateInput(teacher.certificate?.endDate),
+                                                                                    passoutDate: teacher.certificate?.passoutDate ? new Date(teacher.certificate.passoutDate).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
+                                                                                    selectedCourses: Array.isArray(teacher.certificate?.selectedCourses)
+                                                                                        ? [...teacher.certificate.selectedCourses]
+                                                                                        : [],
+                                            responsibilities: teacher.certificate?.responsibilities
+                                                || buildDefaultResponsibilities(teacher.certificate?.selectedCourses || [], teacher.certificate?.skills || teacher.specialization || ''),
+                                            letterTitle: teacher.certificate?.letterTitle || 'EXPERIENCE LETTER',
+                                            company: teacher.certificate?.company || teacherCompanyDefault(),
+                                            letterDate: toDateInput(teacher.certificate?.letterDate) || jobOfferLetterDateDefault(),
+                                            acceptBy: toDateInput(teacher.certificate?.acceptBy) || jobOfferAcceptByDefault(),
+                                            workArrangement: teacher.certificate?.workArrangement || jobOfferWorkArrangementDefault()
+                                        });
+                                                                            }}
+                                                                            className="inline-flex items-center gap-1 px-2 py-1 hover:bg-blue-50 dark:hover:bg-blue-900/30 text-blue-600 dark:text-blue-400 rounded-lg text-[11px] font-bold transition-all whitespace-nowrap"
+                                                                            title="Edit Experience Letter"
+                                                                        >
+                                                                            <Edit2 className="w-3.5 h-3.5" />
+                                                                            Edit Exp
+                                                                        </button>
+                                                                        <button
+                                                                            onClick={() => handleDeleteCertificate(teacher.certificate._id, 'experience letter')}
+                                                                            className="p-1.5 hover:bg-red-50 dark:hover:bg-red-900/30 text-red-600 dark:text-red-400 rounded-lg transition-all"
+                                                                            title="Delete Experience Letter"
+                                                                        >
+                                                                            <Trash2 className="w-3.5 h-3.5" />
+                                                                        </button>
+                                                                    </>
+                                                                ) : (
                                                                     <button
-                                                                        onClick={() => handleDeleteCertificate(teacher.certificate._id)}
-                                                                        className="p-2 hover:bg-red-50 text-red-600 rounded-lg transition-all"
-                                                                        title="Delete Certificate"
+                                                                        onClick={() => handleOpenTeacherCertModal(teacher, 'experience-letter')}
+                                                                        className="inline-flex items-center gap-1 px-2 py-1 hover:bg-primary/10 dark:hover:bg-primary/20 text-primary rounded-lg text-[11px] font-bold transition-all whitespace-nowrap"
+                                                                        title="Issue Experience Letter"
                                                                     >
-                                                                        <Trash2 className="w-5 h-5" />
+                                                                        <Award className="w-3.5 h-3.5" />
+                                                                        Issue Exp
                                                                     </button>
-                                                                </>
-                                                            ) : (
-                                                                <button
-                                                                    onClick={() => handleOpenTeacherCertModal(teacher)}
-                                                                    className="p-2 hover:bg-blue-50 text-blue-600 rounded-lg transition-all"
-                                                                    title="Issue Certificate"
-                                                                >
-                                                                    <Award className="w-5 h-5" />
-                                                                </button>
-                                                            )}
+                                                                )}
+                                                            </div>
                                                         </div>
                                                     </td>
                                                 </tr>
@@ -1629,12 +1901,18 @@ const CertificateManagement = () => {
                     setEditCustomCert(null);
                     setEditOfferLetter(null);
                 }}
-                title={isOfferLetterCert(editCertModal.certificate) ? 'Edit Offer Letter' : 'Edit Certificate'}
-                size={isOfferLetterCert(editCertModal.certificate) || editCertType !== 'teacher' ? 'full' : 'xl'}
+                title={isOfferLetterCert(editCertModal.certificate)
+                    ? 'Edit Offer Letter'
+                    : editCertType === 'teacher'
+                        ? (isJobOfferLetterCert(editCertModal.certificate) ? 'Edit Job Offer Letter' : 'Edit Experience Letter')
+                        : 'Edit Certificate'}
+                size="full"
             >
                 {editCertModal.student && (() => {
                     const isEditOffer = isOfferLetterCert(editCertModal.certificate);
                     const isTeacherCert = !isEditOffer && editCertType === 'teacher';
+                    const isJobOfferLetter = isJobOfferLetterCert(editCertModal.certificate);
+                    const assignedTeacherCourses = editCertModal.student?.assignedCourses || [];
                     const customKind = editCertType === 'internship' ? 'internship' : 'student';
                     const activeEditData = !isEditOffer && !isTeacherCert
                         ? (editCustomCert || buildCustomCertData({
@@ -1709,10 +1987,74 @@ const CertificateManagement = () => {
                                     </div>
                                 </div>
                             ) : (
-                                <>
+                                <div className="flex flex-col items-start gap-4 md:flex-row">
+                                    <div className="w-full shrink-0 md:w-[320px] lg:w-[380px] xl:w-[420px] space-y-4">
+                                        <div className="flex items-center justify-between gap-2 rounded-xl border border-blue-100 dark:border-blue-800/40 bg-blue-50 dark:bg-blue-900/20 px-3 py-2.5">
+                                            <span className="text-[10px] font-black uppercase tracking-widest text-blue-400">Document</span>
+                                            <Badge variant={isJobOfferLetter ? 'success' : 'info'} size="sm">
+                                                {isJobOfferLetter ? 'Job Offer Letter' : 'Experience Letter'}
+                                            </Badge>
+                                        </div>
+                                        {!isJobOfferLetter && assignedTeacherCourses.length > 0 && (
+                                            <div className="rounded-2xl border border-blue-100 dark:border-blue-800/40 bg-blue-50/60 dark:bg-blue-900/10 p-3.5">
+                                                <p className="text-[10px] font-black text-blue-400 uppercase tracking-widest mb-2">Courses to Include</p>
+                                                <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                                                    {assignedTeacherCourses.map(c => {
+                                                        const isChecked = (editCertData.selectedCourses || []).includes(c.title);
+                                                        return (
+                                                            <label key={c._id} className="flex items-center gap-2.5 cursor-pointer group">
+                                                                <input
+                                                                    type="checkbox"
+                                                                    checked={isChecked}
+                                                                    onChange={() => {
+                                                                        setEditCertData(prev => {
+                                                                            const current = prev.selectedCourses || [];
+                                                                            const nextCourses = isChecked
+                                                                                ? current.filter(t => t !== c.title)
+                                                                                : [...current, c.title];
+                                                                            return {
+                                                                                ...prev,
+                                                                                selectedCourses: nextCourses,
+                                                                                responsibilities: buildDefaultResponsibilities(nextCourses, prev.skills),
+                                                                            };
+                                                                        });
+                                                                    }}
+                                                                    className="w-4 h-4 rounded accent-blue-600"
+                                                                />
+                                                                <span className="text-sm font-medium text-blue-800 group-hover:text-blue-600 transition-colors">{c.title}</span>
+                                                            </label>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </div>
+                                        )}
                                     <div className="grid grid-cols-1 gap-4">
-                                        <div className="hidden">
-                                            <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Roll Number</label>
+                                        <div className="grid grid-cols-[100px_1fr] gap-3">
+                                            <div>
+                                                <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Prefix</label>
+                                                <select
+                                                    value={editCertData.namePrefix ?? 'Mr.'}
+                                                    onChange={(e) => setEditCertData({ ...editCertData, namePrefix: e.target.value })}
+                                                    className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold cursor-pointer"
+                                                >
+                                                    <option value="Mr.">Mr.</option>
+                                                    <option value="Ms.">Ms.</option>
+                                                    <option value="">None</option>
+                                                </select>
+                                            </div>
+                                            <div>
+                                                <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Teacher Name</label>
+                                                <input
+                                                    type="text"
+                                                    value={editCertData.teacherName || ''}
+                                                    onChange={(e) => setEditCertData({ ...editCertData, teacherName: e.target.value })}
+                                                    className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
+                                                    placeholder="Teacher full name"
+                                                />
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Roll Number / Unique ID</label>
                                             <input
                                                 type="text"
                                                 value={editCertData.rollNo}
@@ -1720,13 +2062,47 @@ const CertificateManagement = () => {
                                                 className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-mono font-bold"
                                             />
                                         </div>
+                                        {isJobOfferLetter && (
+                                            <div>
+                                                <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Letter Assign Date</label>
+                                                <input
+                                                    type="date"
+                                                    value={editCertData.letterDate || ''}
+                                                    onChange={(e) => setEditCertData({ ...editCertData, letterDate: e.target.value })}
+                                                    className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
+                                                />
+                                            </div>
+                                        )}
                                         <div>
-                                            <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Skills/Course Title</label>
+                                            <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Letter Title</label>
+                                            <input
+                                                type="text"
+                                                value={editCertData.letterTitle || ''}
+                                                onChange={(e) => setEditCertData({ ...editCertData, letterTitle: e.target.value })}
+                                                className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
+                                                placeholder={isJobOfferLetterCert(editCertModal.certificate) ? 'JOB OFFER LETTER' : 'EXPERIENCE LETTER'}
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Company Name</label>
+                                            <input
+                                                type="text"
+                                                value={editCertData.company || ''}
+                                                onChange={(e) => setEditCertData({ ...editCertData, company: e.target.value })}
+                                                className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
+                                                placeholder={teacherCompanyDefault()}
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">
+                                                {isJobOfferLetter ? 'Position / Skills' : 'Skills / Course Title'}
+                                            </label>
                                             <input
                                                 type="text"
                                                 value={editCertData.skills}
                                                 onChange={(e) => setEditCertData({ ...editCertData, skills: e.target.value })}
                                                 className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
+                                                placeholder={isJobOfferLetter ? 'e.g. Senior Instructor' : 'e.g. Teaching Web Development'}
                                             />
                                         </div>
                                         <div>
@@ -1739,26 +2115,90 @@ const CertificateManagement = () => {
                                                 className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
                                             />
                                         </div>
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                            <div>
+                                                <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Starting Date</label>
+                                                <input
+                                                    type="date"
+                                                    value={editCertData.startDate || ''}
+                                                    onChange={(e) => setEditCertData({ ...editCertData, startDate: e.target.value })}
+                                                    className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Ending Date</label>
+                                                <input
+                                                    type="date"
+                                                    value={editCertData.endDate || ''}
+                                                    onChange={(e) => setEditCertData({ ...editCertData, endDate: e.target.value })}
+                                                    className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
+                                                />
+                                            </div>
+                                        </div>
+                                        {isJobOfferLetter && (
+                                            <div>
+                                                <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Work Arrangement</label>
+                                                <input
+                                                    type="text"
+                                                    value={editCertData.workArrangement || ''}
+                                                    onChange={(e) => setEditCertData({ ...editCertData, workArrangement: e.target.value })}
+                                                    className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
+                                                    placeholder={jobOfferWorkArrangementDefault()}
+                                                />
+                                                <p className="text-[11px] text-gray-400 mt-1">
+                                                    Printed as-is on the letter, e.g. “Remote, Full-time”.
+                                                </p>
+                                            </div>
+                                        )}
                                         <div>
-                                            <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Passout Date</label>
-                                            <input
-                                                type="date"
-                                                value={editCertData.passoutDate}
-                                                onChange={(e) => setEditCertData({ ...editCertData, passoutDate: e.target.value })}
-                                                className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
+                                            <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Responsibilities</label>
+                                            <textarea
+                                                rows={3}
+                                                value={editCertData.responsibilities || ''}
+                                                onChange={(e) => setEditCertData({ ...editCertData, responsibilities: e.target.value })}
+                                                className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-medium text-sm"
+                                                placeholder={isJobOfferLetter ? 'e.g. Intern & Team Management, Client Communication, Daily Operations...' : 'Training and teaching...'}
                                             />
                                         </div>
+                                        {isJobOfferLetter && (
+                                            <div>
+                                                <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Acceptance Date (reply by)</label>
+                                                <input
+                                                    type="date"
+                                                    value={editCertData.acceptBy || ''}
+                                                    onChange={(e) => setEditCertData({ ...editCertData, acceptBy: e.target.value })}
+                                                    className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
+                                                />
+                                            </div>
+                                        )}
+                                        {!isJobOfferLetter && (
+                                            <div>
+                                                <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Passout Date</label>
+                                                <input
+                                                    type="date"
+                                                    value={editCertData.passoutDate}
+                                                    onChange={(e) => setEditCertData({ ...editCertData, passoutDate: e.target.value })}
+                                                    className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
+                                                />
+                                                <p className="text-[11px] text-gray-400 mt-1">
+                                                    Printed as the letter&apos;s Date.
+                                                </p>
+                                            </div>
+                                        )}
+                                    </div>
                                     </div>
 
-                                    <CertificatePreview
-                                        certType={editCertType}
-                                        template={selectedTemplate}
-                                        user={editCertModal.student}
-                                        course={editCertModal.course || {}}
-                                        certificate={{ ...editCertModal.certificate, ...editCertData }}
-                                        defaults={letterDefaults}
-                                    />
-                                </>
+                                    <div className="w-full min-w-0 flex-1 md:sticky md:top-0">
+                                        <CertificatePreview
+                                            certType={editCertType}
+                                            template={selectedTemplate}
+                                            user={{ ...editCertModal.student, name: formatTeacherDisplayName(editCertData.namePrefix, editCertData.teacherName || editCertModal.student?.name) }}
+                                            course={editCertModal.course || {}}
+                                            certificate={{ ...editCertModal.certificate, ...editCertData }}
+                                            defaults={letterDefaults}
+                                        />
+                                    </div>
+                                </div>
                             )}
 
                             {isTeacherCert && (
@@ -1792,32 +2232,42 @@ const CertificateManagement = () => {
             {/* Issue Teacher Certificate Modal */}
             <Modal
                 isOpen={teacherCertModal.open}
-                onClose={() => setTeacherCertModal({ open: false, teacher: null })}
-                title="Issue Teacher Certificate"
-                size="xl"
+                onClose={() => setTeacherCertModal({ open: false, teacher: null, docType: 'experience-letter' })}
+                title={teacherCertModal.docType === 'job-offer-letter' ? 'Issue Job Offer Letter' : 'Issue Experience Letter'}
+                size="full"
             >
-                {teacherCertModal.teacher && (
-                    <div className="space-y-6">
+                {teacherCertModal.teacher && (() => {
+                    const isJobOffer = teacherCertModal.docType === 'job-offer-letter';
+                    const assignedCourses = teacherCertModal.teacher.assignedCourses || [];
+                    return (
+                    <div className="space-y-4">
+                        <div className="flex flex-col items-start gap-4 md:flex-row">
+                            <div className="w-full shrink-0 md:w-[320px] lg:w-[380px] xl:w-[420px] space-y-4">
                         <div className="p-4 bg-blue-50 rounded-2xl border border-blue-100">
                             <div className="flex items-center gap-4">
-                                <div className="w-12 h-12 rounded-full bg-gradient-to-br from-orange-400 to-red-500 flex items-center justify-center overflow-hidden">
+                                <div className="w-12 h-12 rounded-full bg-gradient-to-br from-orange-400 to-red-500 flex items-center justify-center overflow-hidden shrink-0">
                                     {teacherCertModal.teacher.photo ? (
                                         <img src={teacherCertModal.teacher.photo} alt="" className="w-full h-full object-cover" />
                                     ) : (
                                         <span className="text-white text-lg font-bold">{teacherCertModal.teacher.name?.charAt(0)}</span>
                                     )}
                                 </div>
-                                <div>
-                                    <p className="font-bold text-blue-900">{teacherCertModal.teacher.name}</p>
-                                    <p className="text-xs text-blue-600 font-mono">{teacherCertModal.teacher.rollNo || 'No ID assigned'}</p>
+                                <div className="min-w-0">
+                                    <p className="font-bold text-blue-900 truncate">{teacherCertModal.teacher.name}</p>
+                                    <p className="text-xs text-blue-600 font-mono truncate">{teacherCertModal.teacher.rollNo || 'No ID assigned'}</p>
+                                    <div className="mt-1.5">
+                                        <Badge variant={isJobOffer ? 'success' : 'info'} size="sm">
+                                            {isJobOffer ? 'Job Offer Letter' : 'Experience Letter'}
+                                        </Badge>
+                                    </div>
                                 </div>
                             </div>
-                            {/* Assigned courses checkboxes */}
-                            {teacherCertModal.teacher.assignedCourses?.length > 0 && (
+                            {/* Assigned courses — Experience Letter only */}
+                            {!isJobOffer && assignedCourses.length > 0 && (
                                 <div className="mt-3 pt-3 border-t border-blue-100">
                                     <p className="text-[10px] font-bold text-blue-400 uppercase tracking-widest mb-2">Courses to Include on Certificate</p>
                                     <div className="space-y-1.5 max-h-36 overflow-y-auto">
-                                        {teacherCertModal.teacher.assignedCourses.map(c => {
+                                        {assignedCourses.map(c => {
                                             const isChecked = teacherCertData.selectedCourses.includes(c.title);
                                             return (
                                                 <label key={c._id} className="flex items-center gap-2.5 cursor-pointer group">
@@ -1825,12 +2275,16 @@ const CertificateManagement = () => {
                                                         type="checkbox"
                                                         checked={isChecked}
                                                         onChange={() => {
-                                                            setTeacherCertData(prev => ({
-                                                                ...prev,
-                                                                selectedCourses: isChecked
+                                                            setTeacherCertData(prev => {
+                                                                const nextCourses = isChecked
                                                                     ? prev.selectedCourses.filter(t => t !== c.title)
-                                                                    : [...prev.selectedCourses, c.title]
-                                                            }));
+                                                                    : [...prev.selectedCourses, c.title];
+                                                                return {
+                                                                    ...prev,
+                                                                    selectedCourses: nextCourses,
+                                                                    responsibilities: buildDefaultResponsibilities(nextCourses, prev.skills),
+                                                                };
+                                                            });
                                                         }}
                                                         className="w-4 h-4 rounded accent-blue-600"
                                                     />
@@ -1849,7 +2303,51 @@ const CertificateManagement = () => {
 
                         <div className="grid grid-cols-1 gap-4">
                             <div>
-                                <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Unique ID / Certificate Number</label>
+                                <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Letter Title</label>
+                                <input
+                                    type="text"
+                                    value={teacherCertData.letterTitle}
+                                    onChange={(e) => setTeacherCertData({ ...teacherCertData, letterTitle: e.target.value })}
+                                    className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
+                                    placeholder={teacherCertModal.docType === 'job-offer-letter' ? 'JOB OFFER LETTER' : 'EXPERIENCE LETTER'}
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Company Name</label>
+                                <input
+                                    type="text"
+                                    value={teacherCertData.company}
+                                    onChange={(e) => setTeacherCertData({ ...teacherCertData, company: e.target.value })}
+                                    className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
+                                    placeholder={teacherCompanyDefault()}
+                                />
+                            </div>
+                            <div className="grid grid-cols-[100px_1fr] gap-3">
+                                <div>
+                                    <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Prefix</label>
+                                    <select
+                                        value={teacherCertData.namePrefix ?? 'Mr.'}
+                                        onChange={(e) => setTeacherCertData({ ...teacherCertData, namePrefix: e.target.value })}
+                                        className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold cursor-pointer"
+                                    >
+                                        <option value="Mr.">Mr.</option>
+                                        <option value="Ms.">Ms.</option>
+                                        <option value="">None</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Teacher Name</label>
+                                    <input
+                                        type="text"
+                                        value={teacherCertData.teacherName}
+                                        onChange={(e) => setTeacherCertData({ ...teacherCertData, teacherName: e.target.value })}
+                                        className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
+                                        placeholder="Teacher full name"
+                                    />
+                                </div>
+                            </div>
+                            <div>
+                                <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Unique ID / Roll Number</label>
                                 <input
                                     type="text"
                                     value={teacherCertData.rollNo}
@@ -1858,14 +2356,27 @@ const CertificateManagement = () => {
                                     placeholder="Enter any unique number (e.g. 1001, T-25, etc.)"
                                 />
                             </div>
+                            {isJobOffer && (
+                                <div>
+                                    <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Letter Assign Date</label>
+                                    <input
+                                        type="date"
+                                        value={teacherCertData.letterDate || ''}
+                                        onChange={(e) => setTeacherCertData({ ...teacherCertData, letterDate: e.target.value })}
+                                        className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
+                                    />
+                                </div>
+                            )}
                             <div>
-                                <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Skills / Course Title</label>
+                                <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">
+                                    {isJobOffer ? 'Position / Skills' : 'Skills / Course Title'}
+                                </label>
                                 <input
                                     type="text"
                                     value={teacherCertData.skills}
                                     onChange={(e) => setTeacherCertData({ ...teacherCertData, skills: e.target.value })}
                                     className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
-                                    placeholder="e.g. Teaching Web Development"
+                                    placeholder={isJobOffer ? 'e.g. Senior Instructor' : 'e.g. Teaching Web Development'}
                                 />
                             </div>
                             <div>
@@ -1879,41 +2390,104 @@ const CertificateManagement = () => {
                                     placeholder="e.g. Jan 2024 - Dec 2024"
                                 />
                             </div>
-                            <div>
-                                <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Passout / Issue Date</label>
-                                <input
-                                    type="date"
-                                    value={teacherCertData.passoutDate}
-                                    onChange={(e) => setTeacherCertData({ ...teacherCertData, passoutDate: e.target.value })}
-                                    className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
-                                />
-                                <p className="text-[11px] text-gray-400 mt-1">
-                                    Teacher will see this certificate only after this date.
-                                </p>
-                            </div>
-                            <div>
-                                <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Certificate Type</label>
-                                <div className="flex flex-wrap items-center gap-2 p-3 bg-blue-50 border border-blue-100 rounded-xl">
-                                    <Badge variant="info" size="sm">{CERT_TYPES.teacher.label}</Badge>
-                                    <span className="text-[11px] font-medium text-blue-600">{LETTER_LABELS['techer-experience-letter']} template</span>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <div>
+                                    <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Starting Date</label>
+                                    <input
+                                        type="date"
+                                        value={teacherCertData.startDate || ''}
+                                        onChange={(e) => setTeacherCertData({ ...teacherCertData, startDate: e.target.value })}
+                                        className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Ending Date</label>
+                                    <input
+                                        type="date"
+                                        value={teacherCertData.endDate || ''}
+                                        onChange={(e) => setTeacherCertData({ ...teacherCertData, endDate: e.target.value })}
+                                        className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
+                                    />
                                 </div>
                             </div>
+                            {isJobOffer && (
+                                <div>
+                                    <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Work Arrangement</label>
+                                    <input
+                                        type="text"
+                                        value={teacherCertData.workArrangement}
+                                        onChange={(e) => setTeacherCertData({ ...teacherCertData, workArrangement: e.target.value })}
+                                        className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
+                                        placeholder={jobOfferWorkArrangementDefault()}
+                                    />
+                                    <p className="text-[11px] text-gray-400 mt-1">
+                                        Printed as-is on the letter, e.g. “Remote, Full-time”.
+                                    </p>
+                                </div>
+                            )}
+                            <div>
+                                <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Responsibilities</label>
+                                <textarea
+                                    rows={3}
+                                    value={teacherCertData.responsibilities}
+                                    onChange={(e) => setTeacherCertData({ ...teacherCertData, responsibilities: e.target.value })}
+                                    className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-medium text-sm"
+                                    placeholder={isJobOffer ? 'e.g. Intern & Team Management, Client Communication, Daily Operations...' : 'Training and teaching...'}
+                                />
+                            </div>
+                            {isJobOffer && (
+                                <div>
+                                    <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Acceptance Date (reply by)</label>
+                                    <input
+                                        type="date"
+                                        value={teacherCertData.acceptBy || ''}
+                                        onChange={(e) => setTeacherCertData({ ...teacherCertData, acceptBy: e.target.value })}
+                                        className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
+                                    />
+                                </div>
+                            )}
+                            {!isJobOffer && (
+                                <div>
+                                    <label className="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5 ml-1">Passout / Issue Date</label>
+                                    <input
+                                        type="date"
+                                        value={teacherCertData.passoutDate}
+                                        onChange={(e) => setTeacherCertData({ ...teacherCertData, passoutDate: e.target.value })}
+                                        className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 outline-none font-bold"
+                                    />
+                                    <p className="text-[11px] text-gray-400 mt-1">
+                                        Teacher will see this letter only after this date — printed as the letter&apos;s Date.
+                                    </p>
+                                </div>
+                            )}
                         </div>
+                            </div>
 
+                            <div className="w-full min-w-0 flex-1 md:sticky md:top-0">
                         <CertificatePreview
                             certType="teacher"
                             template={selectedTemplate}
-                            user={teacherCertModal.teacher}
+                            user={{ ...teacherCertModal.teacher, name: formatTeacherDisplayName(teacherCertData.namePrefix, teacherCertData.teacherName || teacherCertModal.teacher?.name) }}
                             course={{}}
                             certificate={{
                                 rollNo: teacherCertData.rollNo,
                                 skills: teacherCertData.skills,
                                 duration: teacherCertData.duration,
+                                startDate: teacherCertData.startDate,
+                                endDate: teacherCertData.endDate,
                                 passoutDate: teacherCertData.passoutDate,
                                 selectedCourses: teacherCertData.selectedCourses,
+                                responsibilities: teacherCertData.responsibilities,
+                                letterTitle: teacherCertData.letterTitle,
+                                company: teacherCertData.company,
+                                letterDate: teacherCertData.letterDate,
+                                acceptBy: teacherCertData.acceptBy,
+                                workArrangement: teacherCertData.workArrangement,
                             }}
                             defaults={letterDefaults}
                         />
+                            </div>
+                        </div>
 
                         <div className="flex gap-3 pt-2">
                             <button
@@ -1933,7 +2507,8 @@ const CertificateManagement = () => {
                             </button>
                         </div>
                     </div>
-                )}
+                    );
+                })()}
             </Modal>
         </div>
     );

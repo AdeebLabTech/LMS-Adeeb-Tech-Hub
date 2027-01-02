@@ -37,5 +37,9 @@ export function renderTeacherExperienceLetter(d, mount) {
         C.appendChild(grid);
     });
 
+    // Pull the QR + "Reference No. Verification." ~1 line up from the footer.
+    const qrRow = p1.querySelector('.qr-row');
+    if (qrRow) qrRow.style.bottom = '13cqw';
+
     mount.appendChild(p1);
 }

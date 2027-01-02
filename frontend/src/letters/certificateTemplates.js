@@ -34,9 +34,13 @@ export const CERT_TYPES = {
     teacher: {
         id: 'teacher',
         label: 'Teacher Job Experience',
-        templates: ['techer-experience-letter'],
+        templates: ['job-offer-letter', 'techer-experience-letter'],
         defaultTemplate: 'techer-experience-letter',
         title: 'EXPERIENCE LETTER',
+        templateLabels: {
+            'job-offer-letter': 'Job Offer Letter',
+            'techer-experience-letter': 'Experience Letter',
+        },
     },
 };
 
@@ -60,7 +64,11 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 
 const toDate = (value) => {
     if (!value) return null;
-    const d = value instanceof Date ? value : new Date(value);
+    if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+    // Date-only strings are parsed as local days (new Date('YYYY-MM-DD') is UTC).
+    const iso = String(value).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (iso) return new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
+    const d = new Date(value);
     return Number.isNaN(d.getTime()) ? null : d;
 };
 
@@ -111,6 +119,17 @@ function campusCityOf(...sources) {
         if (m) return m[0].charAt(0).toUpperCase() + m[0].slice(1).toLowerCase();
     }
     return '';
+}
+
+/**
+ * Default company line for the Job Offer Letter: the Letter Pad signatory
+ * company plus both campus cities ("Adeeb Technology Hub, Bahawalpur &
+ * Islamabad") unless a city is already part of it.
+ */
+export function defaultCampusCompany(defaults = DEFAULTS) {
+    const base = String({ ...((defaults && defaults.shared) || {}) }.signatoryCompany || '').trim()
+        || 'Adeeb Technology Hub';
+    return /(bahawalpur|islamabad)/i.test(base) ? base : `${base}, Bahawalpur & Islamabad`;
 }
 
 function studentBody({ name, rollNo, courseTitle, duration, issueDate }) {
@@ -202,29 +221,64 @@ export function buildCertificateLetterData({
         };
     }
 
-    if (template === 'techer-experience-letter') {
-        const courses = Array.isArray(certificate.selectedCourses)
-            ? certificate.selectedCourses.filter(Boolean)
-            : [];
+    if (template === 'job-offer-letter') {
+        const position = certificate.skills || user.specialization || 'Instructor';
         const range = parseDurationRange(duration);
-        const fallbackFrom = fmtShort(user.createdAt || today);
-        const fallbackTo = fmtShort(certificate.passoutDate || certificate.issuedAt || today);
-        const designation = certificate.skills || user.specialization || 'Instructor';
+        const startDate = certificate.startDate ? fmtShort(certificate.startDate) : (range ? range.from : fmtShort(certificate.passoutDate || user.createdAt || today));
+        const endDate = certificate.endDate ? fmtShort(certificate.endDate) : (range ? range.to : fmtShort(today));
+        const customResp = String(certificate.responsibilities || '').trim();
         return {
             ...shared,
             ...base,
-            letterTitle: base.letterTitle || typeMeta.title,
+            letterTitle: certificate.letterTitle || base.letterTitle || 'JOB OFFER LETTER',
+            candidateName: name,
+            candidateAddress: base.candidateAddress || user.address || user.city || user.location || '',
+            position,
+            company: String(certificate.company || '').trim() || defaultCampusCompany(defaults),
+            ...(customResp ? { responsibilities: customResp } : {}),
+            duration: duration || '6 Months',
+            startDate,
+            endDate,
+            workArrangement: String(certificate.workArrangement || '').trim()
+                || String(base.workArrangement || '').trim().replace(/\s+and\s+/gi, ', ')
+                || 'Remote, Full-time',
+            acceptBy: certificate.acceptBy
+                ? fmtLong(certificate.acceptBy)
+                : (base.acceptBy || fmtLong(today)),
+            letterDate: certificate.letterDate ? fmtShort(certificate.letterDate) : fmtShort(today),
+            refNo: rollNo,
+        };
+    }
+
+    if (template === 'techer-experience-letter') {
+        const courses = Array.isArray(certificate.selectedCourses)
+            ? [...new Set(certificate.selectedCourses.filter(Boolean))]
+            : [];
+        const range = parseDurationRange(duration);
+        const fallbackFrom = certificate.startDate ? fmtShort(certificate.startDate) : fmtShort(user.createdAt || today);
+        const fallbackTo = certificate.endDate ? fmtShort(certificate.endDate) : fmtShort(certificate.passoutDate || certificate.issuedAt || today);
+        const designation = certificate.skills || user.specialization || 'Instructor';
+        const customResp = String(certificate.responsibilities || '').trim();
+        return {
+            ...shared,
+            ...base,
+            letterTitle: certificate.letterTitle || base.letterTitle || typeMeta.title,
             employeeName: name,
-            company: shared.signatoryCompany || 'Adeeb Technology Hub',
+            company: String(certificate.company || '').trim() || defaultCampusCompany(defaults),
             designation,
-            joiningDate: range ? range.from : fallbackFrom,
-            endingDate: range ? range.to : fallbackTo,
+            joiningDate: certificate.startDate ? fmtShort(certificate.startDate) : (range ? range.from : fallbackFrom),
+            endingDate: certificate.endDate ? fmtShort(certificate.endDate) : (range ? range.to : fallbackTo),
             workMode: base.workMode || 'Remote',
             employmentType: base.employmentType || 'Full-time',
-            responsibilities: courses.length
-                ? `Training and teaching ${courses.join(', ')}.`
-                : (certificate.skills ? `Training and teaching ${certificate.skills}.` : 'Training, mentoring and assessing students.'),
-            letterDate: fmtShort(today),
+            responsibilities: customResp
+                || (courses.length
+                    ? `Training and teaching ${courses.join(', ')}.`
+                    : (certificate.skills ? `Training and teaching ${certificate.skills}.` : 'Training, mentoring and assessing students.')),
+            // Printed "Date:" follows the admin's Passout Date (the date the
+            // teacher is allowed to see the letter on).
+            letterDate: certificate.passoutDate
+                ? fmtShort(certificate.passoutDate)
+                : (certificate.letterDate ? fmtShort(certificate.letterDate) : fmtShort(today)),
             refNo: rollNo,
         };
     }

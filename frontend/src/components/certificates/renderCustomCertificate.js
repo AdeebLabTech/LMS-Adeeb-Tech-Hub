@@ -62,7 +62,7 @@ export function certificateDescriptionParts(d = {}) {
         .replace(/"\{student\}"/g, '{student}');
     const values = {
         '{course}': d.course || '',
-        '{duration}': toMonthsDuration(d.duration) || '',
+        '{duration}': d.duration ?? '',
         '{student}': certificateFullName(d),
     };
     return raw
@@ -197,37 +197,79 @@ export function extractSkillsFromDescription(description) {
     return items.join('\n');
 }
 
+/** Pick only the editable Certificate Controls fields to persist in DB. */
+export function pickPersistableCertData(d = {}) {
+    if (!d || typeof d !== 'object') return null;
+    const keys = [
+        'namePrefix',
+        'studentName',
+        'serialNumber',
+        'duration',
+        'course',
+        'issueDate',
+        'skills',
+        'showSkills',
+        'signatoryName',
+        'signatoryTitle',
+        'signatureText',
+        'headingColor',
+        'nameColor',
+        'accentColor',
+        'signatureColor',
+        'showSerial',
+        'showLogos',
+        'showQr',
+    ];
+    const out = {};
+    for (const key of keys) {
+        if (Object.prototype.hasOwnProperty.call(d, key) && d[key] !== undefined) {
+            out[key] = d[key];
+        }
+    }
+    return out;
+}
+
 /** Auto-fill Student Certificate data from the selected LMS student + course. */
 export function buildStudentCertData({ student = {}, course = {}, certificate = {}, overrides = {} } = {}) {
-    const courseTitle = overrides.course ?? course.title ?? course.name ?? certificate?.skills ?? '';
-    // Duration must always read as months ("3 Months") — a stored date
-    // ("Jan 2025 - Mar 2025") is converted to the real month count.
-    const duration = toCertificateDuration(overrides.duration ?? certificate?.duration ?? course.duration, {
-        start: overrides.start ?? student.createdAt ?? student.enrollmentDate ?? null,
-        end: overrides.passoutDate ?? certificate?.passoutDate ?? certificate?.issuedAt ?? null,
-    }) || monthsCountText(course.durationMonths) || '3 Months';
-    const rawRoll = overrides.rollNo ?? certificate?.rollNo ?? student.rollNo ?? '';
+    const saved = certificate?.customData && typeof certificate.customData === 'object'
+        ? pickPersistableCertData(certificate.customData)
+        : {};
+    const courseTitle = overrides.course ?? saved.course ?? course.title ?? course.name ?? certificate?.skills ?? '';
+    // Keep explicitly entered/saved duration verbatim; only auto-compute from
+    // course duration when nothing is saved yet.
+    const explicitDuration = String(overrides.duration ?? saved.duration ?? certificate?.duration ?? '').trim();
+    const duration = explicitDuration
+        || toCertificateDuration(course.duration, {
+            start: overrides.start ?? student.createdAt ?? student.enrollmentDate ?? null,
+            end: overrides.passoutDate ?? certificate?.passoutDate ?? certificate?.issuedAt ?? null,
+        })
+        || monthsCountText(course.durationMonths)
+        || '3 Months';
+    const rawRoll = overrides.rollNo ?? saved.serialNumber ?? certificate?.rollNo ?? student.rollNo ?? '';
     const passoutDate = overrides.passoutDate ?? certificate?.passoutDate ?? new Date();
     const prefix = isFemale(student.gender) ? 'MS.' : 'MR.';
 
-    // Priority — the COURSE is the source of truth: when the admin updates the
-    // skills list in the course description, every certificate must show it.
-    // The value saved on the certificate row is only a fallback (used when the
-    // course has no description / no Skills section):
-    // 1. Skills extracted LIVE from the course description's "Skills" heading
-    // 2. Real saved multi-item skills list (newline/comma separated) on the certificate
-    // 3. Built-in course preset list (e.g., Basic Computer (IT))
-    // 4. Existing single-value certificate.skills fallback
+    // Priority:
+    // 1. Saved customData.skills (exact value saved from Certificate Controls)
+    // 2. Saved multi-item skills list on the certificate
+    // 3. Skills extracted LIVE from the course description's "Skills" heading
+    // 4. Built-in course preset list (e.g., Basic Computer (IT))
+    // 5. Existing single-value certificate.skills fallback
     const rawSkills = String(certificate?.skills || '').trim();
     const hasSavedSkillsList = rawSkills.includes('\n') || rawSkills.includes(',');
+    const isCustomSavedSingleSkill = Boolean(rawSkills && rawSkills.toLowerCase() !== String(courseTitle).trim().toLowerCase());
     const descriptionSkills = extractSkillsFromDescription(course?.description);
     const presetSkills = getPresetSkillsForCourse(courseTitle);
 
     let skillsLines = '';
-    if (descriptionSkills) {
-        skillsLines = descriptionSkills;
+    if (Object.prototype.hasOwnProperty.call(saved, 'skills')) {
+        skillsLines = String(saved.skills ?? '');
     } else if (hasSavedSkillsList) {
         skillsLines = rawSkills.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean).join('\n');
+    } else if (isCustomSavedSingleSkill && certificate?._id) {
+        skillsLines = rawSkills;
+    } else if (descriptionSkills) {
+        skillsLines = descriptionSkills;
     } else if (presetSkills) {
         skillsLines = presetSkills;
     } else if (rawSkills) {
@@ -239,7 +281,7 @@ export function buildStudentCertData({ student = {}, course = {}, certificate = 
         institute: 'THE COMPUTER COURSES BAHAWALPUR',
         poweredBy: 'AFFILIATION WITH ADEEB TECHNOLOGY HUB',
         serialLabel: 'Ser No.',
-        serialNumber: formatSerial('ATH', rawRoll),
+        serialNumber: saved.serialNumber ?? formatSerial('ATH', rawRoll),
         title: 'CERTIFICATE',
         subtitle: 'OF ACHIEVEMENT',
         presentedTo: 'THIS CERTIFICATE IS PROUDLY PRESENTED TO',
@@ -266,22 +308,32 @@ export function buildStudentCertData({ student = {}, course = {}, certificate = 
         background: STUDENT_ASSETS.background,
         logo1: STUDENT_ASSETS.logo1,
         logo2: STUDENT_ASSETS.logo2,
+        ...saved,
         ...overrides,
-        // Set after `...overrides` so a raw date override is still normalised.
+        // Set after spreads so exact saved/entered values always win.
         duration,
+        skills: overrides.skills ?? skillsLines,
+        course: courseTitle,
     };
 }
 
 /** Auto-fill Internship Certificate data from the selected LMS intern + course. */
 export function buildInternCertData({ student = {}, course = {}, certificate = {}, overrides = {} } = {}) {
-    const courseTitle = overrides.course ?? course.title ?? course.name ?? certificate?.skills ?? '';
-    // Duration must always read as months ("3 Months") — a stored date
-    // ("Jan 2025 - Mar 2025") is converted to the real month count.
-    const duration = toCertificateDuration(overrides.duration ?? certificate?.duration ?? course.duration, {
-        start: overrides.start ?? student.createdAt ?? student.enrollmentDate ?? null,
-        end: overrides.passoutDate ?? certificate?.passoutDate ?? certificate?.issuedAt ?? null,
-    }) || monthsCountText(course.durationMonths) || '3 Months';
-    const rawRoll = overrides.rollNo ?? certificate?.rollNo ?? student.rollNo ?? '';
+    const saved = certificate?.customData && typeof certificate.customData === 'object'
+        ? pickPersistableCertData(certificate.customData)
+        : {};
+    const courseTitle = overrides.course ?? saved.course ?? course.title ?? course.name ?? certificate?.skills ?? '';
+    // Keep explicitly entered/saved duration verbatim; only auto-compute from
+    // course duration when nothing is saved yet.
+    const explicitDuration = String(overrides.duration ?? saved.duration ?? certificate?.duration ?? '').trim();
+    const duration = explicitDuration
+        || toCertificateDuration(course.duration, {
+            start: overrides.start ?? student.createdAt ?? student.enrollmentDate ?? null,
+            end: overrides.passoutDate ?? certificate?.passoutDate ?? certificate?.issuedAt ?? null,
+        })
+        || monthsCountText(course.durationMonths)
+        || '3 Months';
+    const rawRoll = overrides.rollNo ?? saved.serialNumber ?? certificate?.rollNo ?? student.rollNo ?? '';
     const passoutDate = overrides.passoutDate ?? certificate?.passoutDate ?? new Date();
     const female = isFemale(student.gender);
     const prefix = female ? 'Ms.' : 'Mr.';
@@ -292,7 +344,7 @@ export function buildInternCertData({ student = {}, course = {}, certificate = {
         institute: 'ADEEB TECHNOLOGY HUB',
         tagline: 'DIGITAL TECH EXPERT SOFTWARE HOUSE BAHAWALPUR',
         serialLabel: 'Ser No.',
-        serialNumber: formatSerial('ATL', rawRoll),
+        serialNumber: saved.serialNumber ?? formatSerial('ATL', rawRoll),
         title: 'INTERNSHIP CERTIFICATE',
         presentedTo: 'THIS CERTIFICATE IS PROUDLY PRESENTED TO',
         namePrefix: prefix,
@@ -315,9 +367,11 @@ export function buildInternCertData({ student = {}, course = {}, certificate = {
         background: INTERN_ASSETS.background,
         logo1: INTERN_ASSETS.logo1,
         logo2: INTERN_ASSETS.logo2,
+        ...saved,
         ...overrides,
-        // Set after `...overrides` so a raw date override is still normalised.
+        // Set after spreads so exact saved/entered values always win.
         duration,
+        course: courseTitle,
     };
 }
 
@@ -331,14 +385,23 @@ export function buildCustomCertData({ kind, student, course, certificate }) {
 // High-DPI (3508x2480) Canvas renderers
 // ---------------------------------------------------------------------------
 
+const imageCache = new Map();
+
 function loadImage(src) {
-    return new Promise((resolve, reject) => {
+    if (!src) return Promise.reject(new Error('Missing image source'));
+    if (imageCache.has(src)) return imageCache.get(src);
+    const promise = new Promise((resolve, reject) => {
         const img = new Image();
         img.crossOrigin = 'anonymous';
         img.onload = () => resolve(img);
-        img.onerror = reject;
+        img.onerror = (err) => {
+            imageCache.delete(src);
+            reject(err);
+        };
         img.src = src;
     });
+    imageCache.set(src, promise);
+    return promise;
 }
 
 function loadFontSafe(spec) {
@@ -362,7 +425,7 @@ export async function drawStudentCertificateCanvas(d) {
     const U = W / 100;
     const heading = d.headingColor || '#0b3d6e';
     const accent = d.accentColor || '#f58220';
-    const COND = '"Arial Narrow","Liberation Sans Narrow","DejaVu Sans Condensed",Arial,sans-serif';
+    const COND = 'Arial, "Liberation Sans", Helvetica, sans-serif';
 
     const canvas = document.createElement('canvas');
     canvas.width = W;
@@ -373,29 +436,36 @@ export async function drawStudentCertificateCanvas(d) {
     if (bg) ctx.drawImage(bg, 0, 0, W, H);
     ctx.textBaseline = 'top';
 
-    const fitText = (text, x, y, size, weight, color, align, maxWidth, stretchY, centreY) => {
+    const fitText = (text, x, y, size, weight, color, align, maxWidth, stretchY, centreY, spacing, stretchX) => {
         if (!text) return;
         let s = size;
-        ctx.font = `${weight} ${s}px ${COND}`;
-        while (ctx.measureText(text).width > maxWidth && s > size * 0.4) {
-            s -= 4;
+        const sx = stretchX || 1;
+        const sy = stretchY || 1;
+        const applyFont = () => {
             ctx.font = `${weight} ${s}px ${COND}`;
+            try { ctx.letterSpacing = `${spacing ? spacing * s : 0}px`; } catch { /* unsupported */ }
+        };
+        applyFont();
+        while (ctx.measureText(text).width * sx > maxWidth && s > size * 0.4) {
+            s -= 4;
+            applyFont();
         }
         const drawY = centreY ? y - s * 0.36 : y;
         ctx.fillStyle = color;
         ctx.textAlign = align;
-        if (stretchY) {
+        if (stretchY || stretchX) {
             ctx.save();
-            ctx.translate(0, drawY);
-            ctx.scale(1, stretchY);
-            ctx.fillText(text, x, 0);
+            ctx.translate(x, drawY);
+            ctx.scale(sx, sy);
+            ctx.fillText(text, 0, 0);
             ctx.restore();
         } else {
             ctx.fillText(text, x, drawY);
         }
+        try { ctx.letterSpacing = '0px'; } catch { /* unsupported */ }
     };
 
-    fitText(d.institute, 91 * U, 3.3 * U, 3.7 * U, '800', heading, 'right', 78 * U);
+    fitText(d.institute, 91 * U, 2.4 * U, 4.05 * U, '800', heading, 'right', 80 * U, 1.3);
 
     if (d.showSerial && (d.serialLabel || d.serialNumber)) {
         ctx.font = `400 ${1.48 * U}px ${COND}`;
@@ -417,7 +487,7 @@ export async function drawStudentCertificateCanvas(d) {
         ctx.setLineDash([]);
     }
 
-    fitText(d.poweredBy, 91 * U, 7.1 * U, 1.9 * U, '600', heading, 'right', 55 * U);
+    fitText(d.poweredBy, 91 * U, 7.2 * U, 1.9 * U, '600', heading, 'right', 60 * U, 0, false, 0.1);
 
     let logoX = 19.8 * U;
     [logo1, logo2].forEach((logo) => {
@@ -443,31 +513,39 @@ export async function drawStudentCertificateCanvas(d) {
         ctx.fillStyle = heading;
         ctx.fillRect(bx, by, bw, bh);
     }
-    const titleH = 4.65 * 1.02 * 1.18 * U;
-    const subH = 2.2 * 1.15 * 1.18 * U;
+    const titleSize = 4.75 * U;
+    const subSize = 2.1 * U;
+    const titleH = titleSize * 1.05;
+    const subH = subSize * 1.15;
     const bannerTop = by + (bh - (titleH + subH)) / 2;
-    fitText(d.title, bx + bw - 1.4 * U, bannerTop, 4.65 * U, '800', '#ffffff', 'right', bw - 9.4 * U, 1.18);
-    fitText(d.subtitle, bx + bw - 1.4 * U, bannerTop + titleH, 2.2 * U, '600', accent, 'right', bw - 9.4 * U, 1.18);
+    fitText(d.title, bx + bw - 1.4 * U, bannerTop, titleSize, '700', '#ffffff', 'right', bw - 9.4 * U, 0, false, 0.06, 0);
+    fitText(d.subtitle, bx + bw - 1.4 * U, bannerTop + titleH, subSize, '700', accent, 'right', bw - 9.4 * U, 0, false, 0.12, 0);
 
     fitText(d.presentedTo, 50 * U, 23 * U, 1.65 * U, '600', '#111111', 'center', 72 * U);
-    fitText(certificateFullName(d), 50 * U, 30 * U, 4.8 * U, '800', d.nameColor || heading, 'center', 72 * U, 0, true);
+    fitText(certificateFullName(d), 50 * U, 29.3 * U, 5.4 * U, '800', d.nameColor || heading, 'center', 72 * U, 1.22, true);
 
     const skills = String(d.skills || '').split('\n').map((s) => s.trim()).filter(Boolean);
     if (d.showSkills && skills.length) {
         const cols = skills.length <= 8 ? Math.ceil(skills.length / 2) : 4;
-        const size = (skills.length > 12 ? 1.2 : skills.length > 8 ? 1.32 : 1.45) * U;
+        let size = (skills.length > 12 ? 1.15 : skills.length > 8 ? 1.25 : 1.38) * U;
+        const gridX = cols === 3 ? 25 : cols <= 2 ? 32 : 19;
+        const gridW = cols === 3 ? 54 : cols <= 2 ? 40 : 66;
+        const colGap = 1.6 * U;
+        const colW = (gridW * U) / cols;
+        const maxItemW = colW - colGap;
         ctx.font = `700 ${size}px ${COND}`;
+        while (size > 0.9 * U && skills.some((s) => ctx.measureText(`• ${s}`).width > maxItemW)) {
+            size *= 0.96;
+            ctx.font = `700 ${size}px ${COND}`;
+        }
         ctx.fillStyle = '#111';
         ctx.textAlign = 'left';
-        const gridX = cols === 3 ? 26 : cols <= 2 ? 33 : 20.5;
-        const gridW = cols === 3 ? 52 : cols <= 2 ? 38 : 63.5;
-        const colW = (gridW * U) / cols;
         const rows = Math.ceil(skills.length / cols);
         const startY = 38.7 * U - (rows * size + (rows - 1) * 1.2 * U) / 2;
         skills.forEach((s, i) => {
             const x = gridX * U + (i % cols) * colW;
             const y = startY + Math.floor(i / cols) * (size + 1.2 * U);
-            ctx.fillText(`• ${s}`, x, y, colW - 10);
+            ctx.fillText(`• ${s}`, x, y);
         });
     }
 
@@ -531,7 +609,7 @@ export async function drawStudentCertificateCanvas(d) {
         });
     })();
 
-    fitText(d.dateLabel, 25 * U, 57.8 * U, 1.65 * U, '600', heading, 'center', 22 * U);
+    fitText(d.dateLabel, 25 * U, 57.8 * U, 1.65 * U, '700', heading, 'center', 22 * U);
     ctx.fillStyle = accent;
     ctx.fillRect(14 * U, 60.32 * U, 22 * U, 0.22 * U);
     fitText(d.issueDate, 25 * U, 61.24 * U, 1.2 * U, '400', '#111111', 'center', 22 * U);
@@ -550,8 +628,8 @@ export async function drawStudentCertificateCanvas(d) {
     }
 
     const sx = 74 * U;
-    fitText(d.signatoryName, sx, 57.6 * U, 1.65 * U, '800', heading, 'center', 25 * U);
-    fitText(d.signatoryTitle, sx, 59.48 * U, 1.02 * U, '700', heading, 'center', 25 * U);
+    fitText(d.signatoryName, sx, 57.6 * U, 1.65 * U, '700', heading, 'center', 25 * U);
+    fitText(d.signatoryTitle, sx, 59.48 * U, 1.02 * U, '600', heading, 'center', 25 * U);
     ctx.fillStyle = accent;
     ctx.fillRect(61.5 * U, 61.05 * U, 25 * U, 0.22 * U);
     if (d.signatureText && d.signatureText.trim()) {
@@ -586,7 +664,7 @@ export async function drawInternCertificateCanvas(d) {
     const U = W / 100;
     const heading = d.headingColor || '#1c2b39';
     const accent = d.accentColor || '#f58220';
-    const COND = '"Arial Narrow", Arial, Helvetica, sans-serif';
+    const COND = 'Arial, "Liberation Sans", Helvetica, sans-serif';
 
     const canvas = document.createElement('canvas');
     canvas.width = W;
@@ -617,61 +695,59 @@ export async function drawInternCertificateCanvas(d) {
     };
 
     if (d.showSerial) {
-        ctx.font = `400 ${1.6 * U}px ${COND}`;
+        ctx.font = `400 ${1.55 * U}px ${COND}`;
         ctx.fillStyle = heading;
         ctx.textAlign = 'left';
         const label = `${d.serialLabel || ''} `;
-        ctx.fillText(label, 8.5 * U, 7.4 * U);
+        ctx.fillText(label, 8.9 * U, 7.7 * U);
         const lw = ctx.measureText(label).width;
-        ctx.font = `700 ${1.6 * U}px ${COND}`;
+        ctx.font = `600 ${1.55 * U}px ${COND}`;
         const val = d.serialNumber || '';
-        ctx.fillText(val, 8.5 * U + lw, 7.4 * U);
+        ctx.fillText(val, 8.9 * U + lw + 0.35 * U, 7.7 * U);
         const vw = ctx.measureText(val).width;
-        ctx.strokeStyle = '#555';
-        ctx.lineWidth = 0.16 * U;
-        ctx.setLineDash([0.45 * U, 0.3 * U]);
-        ctx.beginPath();
-        ctx.moveTo(8.5 * U + lw - 0.5 * U, 9.25 * U);
-        ctx.lineTo(8.5 * U + lw + vw + 0.5 * U, 9.25 * U);
-        ctx.stroke();
+        ctx.strokeStyle = '#333';
+        ctx.lineWidth = 0.14 * U;
         ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(8.9 * U + lw - 0.15 * U, 9.4 * U);
+        ctx.lineTo(8.9 * U + lw + vw + 1.0 * U, 9.4 * U);
+        ctx.stroke();
     }
 
     if (d.showLogos) {
-        const ls = 8.4 * U;
-        const gap = 1.4 * U;
+        const ls = 9.5 * U;
+        const gap = 1.9 * U;
         const logos = [logo1, logo2].filter(Boolean);
         const totalW = logos.length * ls + Math.max(0, logos.length - 1) * gap;
         let lx = (W - totalW) / 2;
         logos.forEach((img) => {
-            ctx.drawImage(img, lx, 4.6 * U, ls, ls);
+            ctx.drawImage(img, lx, 4.9 * U, ls, ls);
             lx += ls + gap;
         });
     }
 
-    // y = CSS `top: 13cqw` + half-leading of `line-height: 1.05` at 6.8cqw
-    fitText(d.institute, W / 2, 13.2 * U, 6.8 * U, '400', heading, 'center', 94 * U, `"Jaguar jugglers", ${COND}`, 0.02 * 6.8 * U);
-    fitText(d.tagline, W / 2, 19.8 * U, 1.22 * U, '400', accent, 'center', 84 * U, COND, 0.13 * 1.22 * U);
+    fitText(d.institute, W / 2, 14.6 * U, 8.2 * U, '400', heading, 'center', 94 * U, `"Jaguar jugglers", ${COND}`, 0.015 * 8.2 * U);
+    fitText(d.tagline, W / 2, 22.0 * U, 1.38 * U, '400', accent, 'center', 82 * U, COND, 0.13 * 1.38 * U);
 
     if (banner) {
         const bw = 40 * U;
         const bh = (bw * banner.height) / banner.width;
-        ctx.drawImage(banner, (W - bw) / 2, 23.0 * U, bw, bh);
-        fitText(d.title, W / 2, 23.0 * U + bh / 2, 2.35 * U, '800', accent, 'center', 28 * U, COND, 0.05 * 2.35 * U, true);
+        ctx.drawImage(banner, (W - bw) / 2, 24.9 * U, bw, bh);
+        fitText(d.title, W / 2, 24.9 * U + bh / 2, 2.25 * U, '700', accent, 'center', 28 * U, COND, 0.04 * 2.25 * U, true);
     } else {
-        fitText(d.title, W / 2, 23.5 * U, 2.35 * U, '800', accent, 'center', 60 * U, COND, 0, true);
+        fitText(d.title, W / 2, 25.4 * U, 2.25 * U, '700', accent, 'center', 60 * U, COND, 0, true);
     }
 
-    fitText(d.presentedTo, W / 2, 30.0 * U, 1.75 * U, '400', heading, 'center', 72 * U, COND, 0.04 * 1.75 * U);
-    fitText(certificateFullName(d), W / 2, 37.4 * U, 5.7 * U, '400', d.nameColor || heading, 'center', 76 * U, '"Poor Richard", Georgia, serif', 0, true);
+    fitText(d.presentedTo, W / 2, 31.3 * U, 1.28 * U, '400', heading, 'center', 33 * U, COND, 0.02 * 1.28 * U);
+    fitText(certificateFullName(d), W / 2, 37.5 * U, 6.5 * U, '400', d.nameColor || heading, 'center', 76 * U, '"Poor Richard", Georgia, serif', 0, true);
     ctx.fillStyle = accent;
-    ctx.fillRect(19 * U, 41.0 * U, 62 * U, 0.14 * U);
+    ctx.fillRect(21 * U, 40.25 * U, 58 * U, 0.16 * U);
 
     (() => {
-        let size = 1.6 * U;
-        const maxW = 77 * U;
+        let size = 1.56 * U;
+        const maxW = 68 * U;
         const cx = W / 2;
-        let y = 42.5 * U;
+        let y = 42.1 * U;
         const tokens = [];
         certificateDescriptionParts(d).forEach((part) => {
             part.text.split(/\s+/).filter(Boolean).forEach((word) => {
@@ -713,41 +789,43 @@ export async function drawInternCertificateCanvas(d) {
                 ctx.fillText(t.word, x, y);
                 x += ctx.measureText(t.word).width + size * 0.28;
             });
-            y += size * 1.38;
+            y += size * 1.52;
         });
     })();
 
-    fitText(d.dateLabel, 25 * U, 55.2 * U, 1.48 * U, '800', heading, 'center', 19 * U, COND, 0.05 * 1.48 * U);
+    // Bottom row — matched to reference sample
+    const lineY = 58.2 * U;
+    fitText(d.dateLabel, 25.5 * U, lineY - 2.6 * U, 1.72 * U, '700', heading, 'center', 20 * U, COND, 0.04 * 1.72 * U);
     ctx.fillStyle = accent;
-    ctx.fillRect(15.5 * U, 57.6 * U, 19 * U, 0.14 * U);
-    fitText(d.issueDate, 25 * U, 58.45 * U, 1.35 * U, '400', '#111111', 'center', 19 * U);
+    ctx.fillRect(15.75 * U, lineY, 19.5 * U, 0.16 * U);
+    fitText(d.issueDate, 25.5 * U, lineY + 0.9 * U, 1.42 * U, '400', '#111111', 'center', 20 * U);
 
     if (d.showQr && qrImg) {
         const q = 10.6 * U;
         const qx = W / 2 - q / 2;
-        const qy = 51.8 * U;
+        const qy = 52.3 * U;
         ctx.fillStyle = '#fff';
         ctx.fillRect(qx, qy, q, q);
         ctx.drawImage(qrImg, qx + 0.35 * U, qy + 0.35 * U, q - 0.7 * U, q - 0.7 * U);
         ctx.strokeStyle = accent;
-        ctx.lineWidth = 0.14 * U;
+        ctx.lineWidth = 0.28 * U;
         ctx.strokeRect(qx, qy, q, q);
-        fitText(d.verificationLabel, W / 2, qy + q + 0.55 * U, 0.98 * U, '700', '#111111', 'center', 12.6 * U);
+        fitText(d.verificationLabel, W / 2, qy + q + 0.6 * U, 0.98 * U, '600', heading, 'center', 13 * U, COND, 0.02 * 0.98 * U);
     }
 
-    const sx = 75.5 * U;
-    fitText(d.signatoryName, sx, 55.0 * U, 1.7 * U, '800', heading, 'center', 24 * U);
-    fitText(d.signatoryTitle, sx, 57.0 * U, 0.98 * U, '700', heading, 'center', 24 * U, COND, 0.05 * 0.98 * U);
+    const sx = 74.2 * U;
+    fitText(d.signatoryName, sx, lineY - 3.3 * U, 1.72 * U, '700', heading, 'center', 22 * U);
+    fitText(d.signatoryTitle, sx, lineY - 1.35 * U, 0.96 * U, '600', heading, 'center', 22 * U, COND, 0.02 * 0.96 * U);
     ctx.fillStyle = accent;
-    ctx.fillRect(63.5 * U, 58.8 * U, 24 * U, 0.14 * U);
+    ctx.fillRect(64.2 * U, lineY, 20 * U, 0.16 * U);
     if (d.signatureText && d.signatureText.trim()) {
-        ctx.font = `400 ${3.0 * U}px "Allison Script","Segoe Script",cursive`;
+        ctx.font = `400 ${3.1 * U}px "Allison Script","Segoe Script",cursive`;
         ctx.fillStyle = d.signatureColor || '#008000';
         ctx.textAlign = 'center';
         ctx.save();
-        ctx.translate(sx, 58.4 * U);
+        ctx.translate(sx, lineY - 0.55 * U);
         ctx.rotate((-4 * Math.PI) / 180);
-        ctx.fillText(d.signatureText, 0, 0, 24 * U);
+        ctx.fillText(d.signatureText, 0, 0, 20 * U);
         ctx.restore();
     }
 
